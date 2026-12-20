@@ -166,7 +166,7 @@ function onRes(m) {
   // table
   $('resTitle').textContent = E.name + ' - Results';
   $('photo').classList.toggle('hidden', !photo); $('photoCap').textContent = photo ? 'Photo finish at the line' : '';
-  const extra = key === 'sprint' || key === 'hurdles' ? 'Reaction' : key === 'lifting' ? 'Misses' : 'Attempts';
+  const extra = key === 'sprint' || key === 'hurdles' ? 'Reaction' : key === 'lifting' ? 'Misses' : key === 'boxing' ? 'How it ended' : 'Attempts';
   // photo-finish ties: show thousandths when hundredths are equal
   const fmtV = r => { if (E.unit === 's' && m.rows.some(o => o !== r && o.val != null && o.val.toFixed(2) === r.val.toFixed(2))) return r.val.toFixed(3) + ' s'; return E.fmt(r.val); };
   $('resTable').innerHTML = `<tr><th></th><th>Athlete</th><th>${extra}</th><th style="text-align:right">Result</th><th style="text-align:right">Pts</th></tr>` + m.rows.map(r => {
