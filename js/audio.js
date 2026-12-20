@@ -4,6 +4,7 @@
    ============================================================ */
 window.Audio2 = (() => {
   let ctx = null, master, crowdG, crowdF, crowdG2, muted = false;
+  try { muted = localStorage.getItem('mr_mute') === '1'; } catch (e) { }
   function noiseBuf(sec, pink) {
     const b = ctx.createBuffer(1, ctx.sampleRate * sec, ctx.sampleRate), d = b.getChannelData(0);
     let b0 = 0, b1 = 0, b2 = 0;
@@ -65,7 +66,7 @@ window.Audio2 = (() => {
       if (muted || !window.speechSynthesis) return;
       try { const u = new SpeechSynthesisUtterance(text); u.rate = 0.95; u.pitch = 0.9; u.volume = 0.9; speechSynthesis.cancel(); speechSynthesis.speak(u); } catch (e) { }
     },
-    toggle() { muted = !muted; if (master) master.gain.value = muted ? 0 : 0.8; return !muted; },
+    toggle() { muted = !muted; if (master) master.gain.value = muted ? 0 : 0.8; try { localStorage.setItem('mr_mute', muted ? '1' : '0'); } catch (e) { } if (muted && window.speechSynthesis) speechSynthesis.cancel(); return !muted; },
     get muted() { return muted; }
   };
   return A;

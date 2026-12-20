@@ -89,6 +89,14 @@ const Cine = {
     World.setCam(this._p, this._l, s.fov ? (Array.isArray(s.fov) ? s.fov[0] + (s.fov[1] - s.fov[0]) * e : s.fov) : null);
     if (this.t >= s.d) { this.i++; this.t = 0; if (this.i >= this.shots.length) this.end(true); else this.startShot(); }
   },
+  /* event intros: in short mode keep the opening fly-over and the start list (about 4 s) */
+  intro(shots, onDone) {
+    if (typeof shortIntros === 'function' && shortIntros() && shots.length > 1) {
+      const a = shots[0], b = shots[shots.length - 1];
+      shots = [Object.assign({}, a, { d: Math.min(a.d, 1.6) }), Object.assign({}, b, { d: Math.min(b.d, 2.6) })];
+    }
+    this.play(shots, onDone);
+  },
   skip() { if (this.active && this.skippable) { if (performance.now() - this.started > 500) this.end(true); return true; } return false; },
   end(callDone) {
     if (!this.active) return; this.active = false; World.rig.lock = false; TV.letterbox(false); TV.skipHint(false); TV.hideLower();

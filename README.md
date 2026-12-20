@@ -42,13 +42,21 @@ Runners are locked in their own lanes. Every event ends with a medal ceremony on
   - Field events and weightlifting take turns. Press `Esc` (or the menu's *Bot turns: skip*) to skip CPU turns; friends' turns always play out.
 - **Online private rooms:** one player clicks *Create private room* and shares the code or invite link (`?room=CODE`). Room traffic is relayed through free public MQTT brokers over secure WebSockets (HiveMQ, EMQX, shiftr.io), so it works on mobile data and strict Wi-Fi. No server is needed. Players who lock their phone or switch apps stay in the room: they reconnect and catch up to the current event when they come back.
 - **Phones:** on-screen TAP / ACTION buttons appear on touch screens.
-- **CPU athletes:** add 0–7 to fill the lanes.
+- **CPU athletes:** add 0–7 to fill the lanes, and pick how good they are on the menu (*Bots: Easy / Normal / Hard*).
+
+## During a game
+- The buttons at the top right **pause** (`P`, local games only, since a pause online would freeze everyone), **mute** (`M`, remembered) and **quit** (tap twice; the host's quit brings the whole room back to the lobby).
+- *Intros: auto* plays the full TV intro for a single event and a short 4-second one in programmes longer than 6 events. Set it to *short* or *full* on the menu. Any key or tap skips an intro.
+- `F3` shows the frame rate and the current graphics level.
+
+## Graphics
+*Graphics: auto* (the default) starts phones and low-memory machines on medium. If the frame rate stays under 45 fps it steps down: resolution, bloom, shadows and crowd size. A short dip, or a page in the background, doesn't count. You can also fix it at *high*, *medium* or *low* on the menu. Slow frames never put the game into slow motion: game time always matches real time.
 
 ## Run locally
 ```
 python -m http.server 8080
 ```
-Then open http://localhost:8080. Add `?lowgfx` to the URL for a lighter crowd and smaller shadows on weak GPUs.
+Then open http://localhost:8080. Adding `?lowgfx` to the URL builds a lighter stadium from the start, for very weak GPUs.
 
 ## Deploy
 This is a static site. GitHub Pages works (serve the repo root), and so does Render (`render.yaml` is included).

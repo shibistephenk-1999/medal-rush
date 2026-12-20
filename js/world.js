@@ -19,7 +19,20 @@ const World = (() => {
   const canvas = document.getElementById('c');
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
   const lowGfx = /lowgfx/.test(location.search);
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, lowGfx ? 1 : 1.5));
+  /* graphics quality: 3 high, 2 medium, 1 low, 0 lowest. 'auto' starts phones and weak
+     machines on medium and steps down at runtime if the frame rate can't keep up */
+  let gfxPref = 'auto'; try { gfxPref = localStorage.getItem('mr_gfx') || 'auto'; } catch (e) { }
+  const isPhone = matchMedia('(pointer:coarse)').matches || /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent);
+  const weak = (navigator.deviceMemory && navigator.deviceMemory <= 4) || (navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 4);
+  const PREF_Q = { high: 3, medium: 2, low: 1 };
+  let qLevel = lowGfx ? 1 : PREF_Q[gfxPref] != null ? PREF_Q[gfxPref] : (isPhone || weak) ? 2 : 3;
+  const QUAL = [
+    { pr: 0.75, sh: 0, fx: false, crowd: 0.35 },
+    { pr: 1, sh: 1024, fx: false, crowd: 0.55 },
+    { pr: 1, sh: 1024, fx: true, crowd: 0.8 },
+    { pr: 1.5, sh: 2048, fx: true, crowd: 1 }
+  ];
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, QUAL[qLevel].pr));
   renderer.setSize(innerWidth, innerHeight);
   renderer.outputEncoding = THREE.sRGBEncoding;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -141,7 +154,8 @@ const World = (() => {
   const hemi = new THREE.HemisphereLight(0xcfe0ff, 0x6a5a3c, 0.5); scene.add(hemi);
   const sun = new THREE.DirectionalLight(0xffe0b5, 2.1);
   sun.castShadow = true;
-  sun.shadow.mapSize.set(lowGfx ? 1024 : 2048, lowGfx ? 1024 : 2048);
+  sun.shadow.mapSize.setScalar(QUAL[qLevel].sh || 1024);
+  renderer.shadowMap.enabled = QUAL[qLevel].sh > 0;
   const sc = sun.shadow.camera; sc.left = -34; sc.right = 34; sc.top = 34; sc.bottom = -34; sc.near = 10; sc.far = 400;
   sun.shadow.bias = -0.0005; sun.shadow.normalBias = 0.03;
   scene.add(sun); scene.add(sun.target);
@@ -377,6 +391,7 @@ const World = (() => {
   }
   /* ---------- crowd ---------- */
   const crowdU = { uTime: { value: 0 }, uExcite: { value: 0.2 }, uWave: { value: 0 } };
+  let crowdIM = null, crowdN = 0;
   {
     const parts = [];
     const box = (w, h, d, x, y, z, part) => { const g = new THREE.BoxGeometry(w, h, d); g.translate(x, y, z); const n = g.attributes.position.count; g.setAttribute('aPart', new THREE.Float32BufferAttribute(new Array(n).fill(part), 1)); g.deleteAttribute('uv'); return g; };
@@ -407,6 +422,7 @@ const World = (() => {
         acc += len;
       }
     }
+    for (let i = seats.length - 1; i > 0; i--) { const j = (Math.random() * (i + 1)) | 0; const tq = seats[i]; seats[i] = seats[j]; seats[j] = tq; }
     const N = seats.length;
     const mat = new THREE.MeshLambertMaterial({ color: 0x8c8c8c });
     mat.onBeforeCompile = sh => {
@@ -440,7 +456,8 @@ const World = (() => {
     }
     geo.setAttribute('aData', new THREE.InstancedBufferAttribute(aData, 2));
     im.frustumCulled = false; scene.add(im);
-    World_crowdCount = N;
+    crowdIM = im; crowdN = N; im.count = Math.round(N * QUAL[qLevel].crowd);
+    World_crowdCount = im.count;
   }
 
   /* ---------- particles (confetti / sand) ---------- */
@@ -546,7 +563,7 @@ const World = (() => {
   /* ---------- post-processing: bloom + filmic grade + vignette ---------- */
   let composer = null, bloom = null, grade = null, renderPass = null;
   function setupFX() {
-    if (lowGfx || !THREE.EffectComposer || !THREE.UnrealBloomPass || !renderer.capabilities.isWebGL2) return;
+    if (lowGfx || qLevel < 2 || !THREE.EffectComposer || !THREE.UnrealBloomPass || !renderer.capabilities.isWebGL2) return;
     try {
       const sz = renderer.getDrawingBufferSize(new THREE.Vector2());
       const RT = THREE.WebGLMultisampleRenderTarget || THREE.WebGLRenderTarget;
@@ -577,6 +594,55 @@ const World = (() => {
     } catch (e) { console.warn('post-processing off', e); composer = null; }
   }
   setupFX();
+  let fxOn = !!composer;
+  const recompileAll = () => scene.traverse(o => { if (o.material) [].concat(o.material).forEach(m => m.needsUpdate = true); });
+  function setFx(on) {
+    if (!composer || fxOn === on) return false;
+    fxOn = on;
+    renderer.toneMapping = on ? THREE.NoToneMapping : THREE.ACESFilmicToneMapping;
+    renderer.outputEncoding = on ? THREE.LinearEncoding : THREE.sRGBEncoding;
+    skyMat.uniforms.uLin.value = on ? 1 : 0;
+    return true;
+  }
+  function setQuality(q) {
+    q = Math.max(0, Math.min(3, q)); const c = QUAL[q]; qLevel = q; let recompile = false;
+    const pr = Math.min(window.devicePixelRatio || 1, c.pr);
+    if (Math.abs(pr - renderer.getPixelRatio()) > 0.01) { renderer.setPixelRatio(pr); if (composer) composer.setPixelRatio(pr); resize(); }
+    const sh = c.sh > 0;
+    if (renderer.shadowMap.enabled !== sh) { renderer.shadowMap.enabled = sh; recompile = true; }
+    if (sh && sun.shadow.mapSize.x !== c.sh) { sun.shadow.mapSize.setScalar(c.sh); if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; } }
+    if (setFx(c.fx)) recompile = true;
+    if (crowdIM) { crowdIM.count = Math.round(crowdN * c.crowd); World_crowdCount = crowdIM.count; }
+    if (recompile) recompileAll();
+    wd.cool = 3; wd.t = wd.n = 0;
+  }
+  /* frame-rate watchdog (auto only). Steps down after two slow 2-second windows in a row.
+     Windows under 8 fps or with long gaps are a hidden/backgrounded/occluded page, not real
+     load, and are ignored. A step down gets one retry at the higher level later; failing
+     again there makes the lower level stick for the session. */
+  const wd = { t: 0, n: 0, slow: 0, good: 0, cool: 4, tried: {}, ceil: 3 };
+  function watch(rawMs) {
+    if (gfxPref !== 'auto' || lowGfx) return 0;
+    if (document.hidden || rawMs > 300) { wd.t = wd.n = 0; return 0; }
+    if (wd.cool > 0) { wd.cool -= rawMs / 1000; return 0; }
+    wd.t += rawMs; wd.n++;
+    if (wd.t < 2000) return 0;
+    const fps = wd.n * 1000 / wd.t; wd.t = wd.n = 0;
+    if (fps < 8) { wd.slow = 0; return 0; }
+    if (fps < 45) {
+      wd.good = 0;
+      if (++wd.slow >= 2 && qLevel > 0) { wd.slow = 0; if (wd.tried[qLevel]) wd.ceil = qLevel - 1; setQuality(qLevel - 1); return -1; }
+    } else {
+      wd.slow = 0;
+      if (fps > 57 && qLevel < wd.ceil && !wd.tried[qLevel + 1] && ++wd.good >= 8) { wd.good = 0; wd.tried[qLevel + 1] = true; setQuality(qLevel + 1); return 1; }
+    }
+    return 0;
+  }
+  const gfx = {
+    get pref() { return gfxPref; },
+    set pref(v) { gfxPref = v; try { localStorage.setItem('mr_gfx', v); } catch (e) { } wd.tried = {}; wd.ceil = 3; setQuality(PREF_Q[v] != null ? PREF_Q[v] : (isPhone || weak) ? 2 : 3); },
+    get level() { return qLevel; }, watch, setQuality
+  };
   function resize() {
     renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
     if (composer) { const sz = renderer.getDrawingBufferSize(new THREE.Vector2()); composer.setSize(innerWidth, innerHeight); bloom && bloom.setSize(sz.x / 2, sz.y / 2); }
@@ -589,7 +655,7 @@ const World = (() => {
     const src = renderer.domElement, sw = src.width, sh = src.height, ar = canvas2d.width / canvas2d.height;
     photoCam.aspect = sw / sh; photoCam.updateProjectionMatrix();
     photoCam.position.set(x, 2.6, TR.R1 - 16); photoCam.lookAt(x, 0.9, TR.laneZ(3.5));
-    if (composer) { renderPass.camera = photoCam; composer.render(); renderPass.camera = camera; }
+    if (composer && fxOn) { renderPass.camera = photoCam; composer.render(); renderPass.camera = camera; }
     else renderer.render(scene, photoCam);
     let cw = sw, ch = sw / ar; if (ch > sh) { ch = sh; cw = sh * ar; }
     canvas2d.getContext('2d').drawImage(src, (sw - cw) / 2, (sh - ch) / 2, cw, ch, 0, 0, canvas2d.width, canvas2d.height);
@@ -625,8 +691,23 @@ const World = (() => {
     if (grade) { grade.uniforms.time.value = t % 10; grade.uniforms.flash.value = flashV; }
     window.Audio2 && Audio2.crowdLevel(crowdU.uExcite.value, crowdU.uWave.value);
   }
-  function render() { if (composer) composer.render(); else renderer.render(scene, camera); }
+  /* free GPU memory for an object tree that is leaving for good. Geometry, materials and
+     textures marked shared (reused by every athlete) are kept */
+  const SHARED = new WeakSet();
+  function share(...xs) { xs.forEach(x => x && SHARED.add(x)); }
+  function free(root) {
+    if (!root) return;
+    root.traverse(o => {
+      if (o.geometry && !SHARED.has(o.geometry)) o.geometry.dispose();
+      if (o.material) [].concat(o.material).forEach(m => {
+        if (SHARED.has(m)) return;
+        for (const k in m) { const v = m[k]; if (v && v.isTexture && !SHARED.has(v) && v !== scene.environment) v.dispose(); }
+        m.dispose();
+      });
+    });
+  }
+  function render() { if (composer && fxOn) composer.render(); else renderer.render(scene, camera); }
 
-  return { renderer, scene, camera, ctex, update, render, camTo, camSnap, setCam, rig, excite, mexicanWave, drawScreen, snapPhoto, whiteFlash, warm, judgeLights, podium, conf, puff, crowdU, get fx() { return !!composer; }, get time() { return t; } };
+  return { renderer, scene, camera, ctex, update, render, camTo, camSnap, setCam, rig, excite, mexicanWave, drawScreen, snapPhoto, whiteFlash, warm, judgeLights, podium, conf, puff, crowdU, get fx() { return !!composer && fxOn; }, gfx, free, share, get time() { return t; } };
 })();
 var World_adTex, World_crowdCount;

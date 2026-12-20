@@ -180,7 +180,7 @@ class TrapEv extends TurnEv {
   packState() { return {}; }
   applyState() { }
   replay() { return false; }
-  dispose() { super.dispose(); if (this.gun.parent) this.gun.parent.remove(this.gun); this.xh.remove(); }
+  dispose() { super.dispose(); if (this.gun.parent) this.gun.parent.remove(this.gun); World.free(this.gun); this.xh.remove(); }
 }
 /* a clay that fell without being hit is ended by its owner */
 TrapEv.prototype.msg2 = (function (orig) { return function (m) { if (m.t === 'ex' && m.k === 'lost') { const s = this.st; if (s && s.p.id === m.pid && s.ph === 'fly' && s.i === m.i) { if (s.shots < 2 || true) TV.pop('LOST', 'red small', 600); this.endClay(s); } return; } orig.call(this, m); }; })(TrapEv.prototype.msg2);
@@ -359,7 +359,7 @@ class ClimbEv {
       { d: 3.4, fov: 46, p0: V3(cx, 3, C.z + 16), p1: V3(cx, 2.6, C.z + 13), l0: V3(cx, 3.5, C.z), l1: V3(cx, 3.2, C.z),
         on: () => TV.table(E.icon, this.name, 'Start list', [{ h: 'LANE', cls: 'num' }], parts.map(p => ({ name: p.name, flag: pFlag(p), code: pCode(p), cells: [p.lane + 1], me: ctx.isLocalHuman(p), tags: pTags(p) })), { ms: 3300 }) }
     ];
-    Cine.play(shots, () => { TV.hideBanner(); if (ctx.isHost()) this.hostGo(); });
+    Cine.intro(shots, () => { TV.hideBanner(); if (ctx.isHost()) this.hostGo(); });
   }
   catchUp(m) { if (m.t === 'go' && this.phase === 'intro') { m.ei = evTag(); G.ev.msg(m); } }
   laneX(p) { return this.C.x0 + this.C.dx * p.lane; }

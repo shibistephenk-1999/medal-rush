@@ -159,7 +159,7 @@ class RaceEv {
     const c = this.ptAt(10, TR.R1 - 10), l = this.ptAt(-2, TR.laneZ(3.5));
     shots.push({ d: 3.6, fov: [50, 46], p0: V3(c.x, 7, c.z), p1: V3(c.x, 5, c.z), l0: V3(l.x, 0.8, l.z), l1: V3(l.x, 0.8, l.z),
       on: () => { this.introP = null; TV.hideLower(); TV.table(E.icon, this.name, 'Start list' + (this.stamina ? ' · save energy for the last 100 m' : ''), [{ h: 'LANE', cls: 'num' }], lanes.map(p => ({ name: p.name, flag: pFlag(p), code: pCode(p), cells: [p.lane + 1], me: ctx.isLocalHuman(p), tags: pTags(p) })), { ms: 3500 }); } });
-    Cine.play(shots, () => { this.introP = null; TV.hideBanner(); if (ctx.isHost()) this.hostGo(); else if (this.phase === 'intro') this.startCam(false); });
+    Cine.intro(shots, () => { this.introP = null; TV.hideBanner(); if (ctx.isHost()) this.hostGo(); else if (this.phase === 'intro') this.startCam(false); });
   }
   introCine() {
     const ctx = this.ctx, sx = this.startX, E = EVENTS[this.kind], lanes = this.parts.slice().sort((a, b) => a.lane - b.lane);
@@ -175,7 +175,7 @@ class RaceEv {
     });
     shots.push({ d: 3.6, fov: [44, 40], p0: V3(sx - 9, 3.4, TR.laneZ(3.5) - 1), p1: V3(sx - 7, 2.6, TR.laneZ(3.5)), l0: V3(sx + 8, 0.8, TR.laneZ(3.5)), l1: V3(sx + 5, 0.8, TR.laneZ(3.5)),
       on: () => { this.introP = null; TV.hideLower(); TV.table(E.icon, this.name, 'Start list', [{ h: 'LANE', cls: 'num' }], lanes.map(p => ({ name: p.name, flag: pFlag(p), code: pCode(p), cells: [p.lane + 1], me: ctx.isLocalHuman(p), tags: pTags(p) })), { ms: 3500 }); } });
-    Cine.play(shots, () => { this.introP = null; TV.hideBanner(); if (ctx.isHost()) this.hostGo(); else if (this.phase === 'intro') World.camTo(V3(sx + 9, 1.4, TR.laneZ(6) + 3), V3(sx - 0.5, 0.5, TR.laneZ(3.5)), 1.5, 40); });
+    Cine.intro(shots, () => { this.introP = null; TV.hideBanner(); if (ctx.isHost()) this.hostGo(); else if (this.phase === 'intro') World.camTo(V3(sx + 9, 1.4, TR.laneZ(6) + 3), V3(sx - 0.5, 0.5, TR.laneZ(3.5)), 1.5, 40); });
   }
   hostGo() { if (this.dead || this.phase !== 'intro') return; this.ctx.send({ t: 'go', d: 1.1 + this.rnd() * 1.2 }); }
   replay(done) {
@@ -413,7 +413,7 @@ class RaceEv {
     if (a[4] && r.react === null) r.react = 0;
   }
   photoInfo() { return this.photoOK ? 'PHOTO FINISH' : null; }
-  dispose() { this.dead = true; this.objs.forEach(o => World.scene.remove(o)); this.cards.forEach(c => c.remove()); }
+  dispose() { this.dead = true; this.objs.forEach(o => { World.scene.remove(o); World.free(o); }); this.cards.forEach(c => c.remove()); }
 }
 
 /* ============================================================
@@ -460,7 +460,7 @@ class TurnEv {
       if (p.att.length <= m.n) p.att[m.n] = m.val;
       this.recordAtt(p, m);
       this.refreshSide();
-      if (this.ctx.isHost() && this.cur && this.cur.pid === m.pid && this.cur.n === m.n) { this.cur = null; clearTimeout(this.toT); setTimeout(() => { if (!this.dead) this.hostNext(); }, m.skip ? 400 : this.delayFor ? this.delayFor(m) : m.ok ? 5400 : 2300); }
+      if (this.ctx.isHost() && this.cur && this.cur.pid === m.pid && this.cur.n === m.n) { this.cur = null; clearGameTimeout(this.toT); gameTimeout(() => { if (!this.dead) this.hostNext(); }, m.skip ? 400 : this.delayFor ? this.delayFor(m) : m.ok ? 5400 : 2300); }
     } else this.msg2 && this.msg2(m);
   }
   playIntro(site) {
@@ -471,7 +471,7 @@ class TurnEv {
       Object.assign({ d: 2.8 }, site.sweep),
       Object.assign({ d: 3.4 }, site.wide, { on: () => TV.table(E.icon, this.name, site.sub, [{ h: 'BIB', cls: 'num' }], this.parts.map(p => ({ name: p.name, flag: pFlag(p), code: pCode(p), cells: [p.num || ''], me: ctx.isLocalHuman(p), tags: pTags(p) })), { ms: 3400 }) })
     ];
-    Cine.play(shots, () => { TV.hideBanner(); if (ctx.isHost() && !this.started) { this.started = true; this.hostNext(); } });
+    Cine.intro(shots, () => { TV.hideBanner(); if (ctx.isHost() && !this.started) { this.started = true; this.hostNext(); } });
   }
   tickRec(dt) { this.recT = (this.recT || 0) + dt; if (this.rec && this.recT >= 1 / 60) { this.rec.tick(this.recT); this.recT = 0; } }
   timeoutHud() {
@@ -490,10 +490,10 @@ class TurnEv {
     this.ctx.setSkippable(p.cpu && Net.host);
     this.beginAttempt(p, m);
     this.refreshSide();
-    if (this.ctx.isHost()) { clearTimeout(this.toT); this.toT = setTimeout(() => { if (this.active === p && !this.dead) this.ctx.send({ t: 'att', pid: p.id, n: m.n, kg: m.kg, val: null, ok: false, timeout: 1 }); }, this.turnLimit || 30000); }
+    if (this.ctx.isHost()) { clearGameTimeout(this.toT); this.toT = gameTimeout(() => { if (this.active === p && !this.dead) this.ctx.send({ t: 'att', pid: p.id, n: m.n, kg: m.kg, val: null, ok: false, timeout: 1 }); }, this.turnLimit || 30000); }
   }
   refreshSide() { this.ctx.hud.side(this.parts.map(p => ({ color: p.color, name: p.name, val: this.sideVal(p), act: p === this.active }))); }
-  dispose() { this.dead = true; clearTimeout(this.toT); TV.counter(null); if (this.card) this.card.remove(); this.objs && this.objs.forEach(o => World.scene.remove(o)); }
+  dispose() { this.dead = true; clearGameTimeout(this.toT); TV.counter(null); if (this.card) this.card.remove(); this.objs && this.objs.forEach(o => { World.scene.remove(o); World.free(o); }); }
 }
 
 /* ---------- run-up event shared by long jump and javelin ---------- */

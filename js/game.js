@@ -24,8 +24,22 @@ const store = {
 const G = {
   screen: 'menu', locals: store.get('mr_locals', [{ name: 'Player 1', color: COLORS[0] }]), cpuN: store.get('mr_cpu', 3),
   pick: 'sprint', sess: null, ev: null, parts: [], athletes: new Map(), timeScale: 1,
-  lobby: { players: [], seen: new Map() }, lastHost: 0, joined: false, skipBots: store.get('mr_skipbots', false)
+  lobby: { players: [], seen: new Map() }, lastHost: 0, joined: false, skipBots: store.get('mr_skipbots', false),
+  diff: store.get('mr_diff', 'normal'), intros: store.get('mr_intros', 'auto'), paused: false, pauseAcc: 0, pauseAt: 0
 };
+/* bot skill bands: a narrow band per level so games feel consistent */
+const DIFF = { easy: [0.25, 0.5], normal: [0.5, 0.8], hard: [0.78, 0.98] };
+const DIFF_NAME = { easy: 'Easy', normal: 'Normal', hard: 'Hard' };
+/* intros: 'short' always, 'full' never, 'auto' = short in programmes longer than 6 events */
+function shortIntros() { return G.intros === 'short' || (G.intros === 'auto' && !!G.sess && G.sess.program.length > 6); }
+/* timers that stop while the game is paused (turn timeouts, the gap before the next turn) */
+function pausedMs() { return G.pauseAcc + (G.paused ? performance.now() - G.pauseAt : 0); }
+function gameTimeout(fn, ms) {
+  const h = { id: 0, start: performance.now(), p0: pausedMs() };
+  const check = () => { const left = ms - (performance.now() - h.start - (pausedMs() - h.p0)); if (left <= 5) fn(); else h.id = setTimeout(check, Math.max(30, left)); };
+  h.id = setTimeout(check, ms); return h;
+}
+function clearGameTimeout(h) { if (h) clearTimeout(h.id); }
 if (!Array.isArray(G.locals) || !G.locals.length) G.locals = [{ name: 'Player 1', color: COLORS[0] }];
 
 /* ---------------- HUD ---------------- */
@@ -40,7 +54,7 @@ const HUD = (() => {
   };
 })();
 function toast(t, ms = 2500) { const e = $('toast'); e.textContent = t; e.style.display = 'block'; clearTimeout(toast.t); toast.t = setTimeout(() => e.style.display = 'none', ms); }
-function show(id) { ['menu', 'lobby', 'results', 'boards'].forEach(s => $(s).classList.toggle('hidden', s !== id)); $('hud').classList.toggle('hidden', id !== 'hud'); G.screen = id; touchVis(); }
+function show(id) { ['menu', 'lobby', 'results', 'boards'].forEach(s => $(s).classList.toggle('hidden', s !== id)); $('hud').classList.toggle('hidden', id !== 'hud'); G.screen = id; touchVis(); document.body.classList.toggle('online', !!Net.online); $('muteBtn').textContent = Audio2.muted ? '🔇' : '🔊'; if (id !== 'hud') setPaused(false); }
 
 /* ---------------- event context passed to events ---------------- */
 const ctx = {
@@ -79,7 +93,7 @@ function makeSpecs(humans, cpuN) {
   const used = new Set(specs.map(s => s.color)); const names = CPU_NAMES.slice().sort(() => Math.random() - 0.5);
   for (let i = 0; i < cpuN; i++) {
     let col = COLORS.find(c => !used.has(c)) || (Math.random() * 0xffffff) | 0; used.add(col);
-    specs.push({ id: 'c' + i, name: names[i % names.length], color: col, color2: 0x15151a, owner: Net.myId, cpu: true, skill: 0.35 + Math.random() * 0.6, skin: SKINS[(Math.random() * SKINS.length) | 0], hair: HAIRS[(Math.random() * HAIRS.length) | 0], hs: (Math.random() * 3) | 0, num: num++, band: Math.random() < 0.3 });
+    specs.push({ id: 'c' + i, name: names[i % names.length], color: col, color2: 0x15151a, owner: Net.myId, cpu: true, skill: (DIFF[G.diff] || DIFF.normal)[0] + Math.random() * ((DIFF[G.diff] || DIFF.normal)[1] - (DIFF[G.diff] || DIFF.normal)[0]), skin: SKINS[(Math.random() * SKINS.length) | 0], hair: HAIRS[(Math.random() * HAIRS.length) | 0], hs: (Math.random() * 3) | 0, num: num++, band: Math.random() < 0.3 });
   }
   return specs.slice(0, 8);
 }
@@ -246,7 +260,7 @@ function hostContinue() {
   else Net.send({ t: 'menu' });
 }
 function backToMenu() {
-  G.stage = 'menu'; G.crit = null;
+  G.stage = 'menu'; G.crit = null; setPaused(false);
   endEvent(); clearInterval(G.tvCycle); G.sess = null; G.cer = null; World.conf.stop();
   G.athletes.forEach(a => a.dispose(World.scene)); G.athletes.clear();
   menuDecor(true);
@@ -405,6 +419,9 @@ function renderMenu() {
   $('addP').disabled = G.locals.length >= 4;
   $('cpuN').value = G.cpuN; $('cpuV').textContent = G.cpuN;
   $('sndBtn').textContent = 'Sound: ' + (Audio2.muted ? 'off' : 'on');
+  $('diffBtn').textContent = 'Bots: ' + DIFF_NAME[G.diff];
+  $('introBtn').textContent = 'Intros: ' + ({ auto: 'auto', full: 'full', short: 'short' })[G.intros];
+  $('gfxBtn').textContent = 'Graphics: ' + ({ auto: 'auto', high: 'high', medium: 'medium', low: 'low' })[World.gfx.pref];
   $('botBtn').textContent = 'Bot turns: ' + (G.skipBots ? 'skip' : 'watch');
 }
 function startLocal() {
@@ -441,6 +458,10 @@ function route(code, down, e) {
 addEventListener('keydown', e => {
   if (e.target && e.target.tagName === 'INPUT') return;
   Audio2.init();
+  if (e.code === 'F3') { e.preventDefault(); $('fps').classList.toggle('on'); return; }
+  if (G.screen === 'hud' && !e.repeat && e.code === 'KeyP' && !Net.online) { togglePause(); return; }
+  if (G.screen === 'hud' && !e.repeat && e.code === 'KeyM') { toggleMute(); return; }
+  if (G.paused) { e.preventDefault(); return; }
   if (e.code === 'Escape' && G.ev && !$('skipBtn').classList.contains('hidden')) { skipBots(); return; }
   if (e.code === 'Enter' && G.screen === 'results' && Net.host) { hostContinue(); return; }
   if (e.repeat) { if (G.ev && /Key|Arrow|Space/.test(e.code)) e.preventDefault(); return; }
@@ -469,6 +490,32 @@ $('codeIn').onkeydown = e => { if (e.key === 'Enter') joinOnline($('codeIn').val
 $('lbBtn').onclick = () => showBoards();
 $('lbClose').onclick = () => { show('menu'); };
 $('sndBtn').onclick = () => { Audio2.init(); Audio2.toggle(); renderMenu(); };
+$('diffBtn').onclick = () => { const o = ['easy', 'normal', 'hard']; G.diff = o[(o.indexOf(G.diff) + 1) % 3]; store.set('mr_diff', G.diff); renderMenu(); };
+$('introBtn').onclick = () => { const o = ['auto', 'short', 'full']; G.intros = o[(o.indexOf(G.intros) + 1) % 3]; store.set('mr_intros', G.intros); renderMenu(); };
+$('gfxBtn').onclick = () => { const o = ['auto', 'high', 'medium', 'low']; World.gfx.pref = o[(o.indexOf(World.gfx.pref) + 1) % 4]; renderMenu(); };
+/* in-game bar: pause (local games), mute, quit */
+function setPaused(on) {
+  on = !!on && !Net.online && !!G.ev; if (on === G.paused) return;
+  if (on) G.pauseAt = performance.now(); else G.pauseAcc += performance.now() - G.pauseAt;
+  simT = performance.now(); G.paused = on; $('pauseOv').classList.toggle('hidden', !on); $('pauseBtn').textContent = on ? '▶' : '⏸';
+  if (window.speechSynthesis) { try { on ? speechSynthesis.pause() : speechSynthesis.resume(); } catch (e) { } }
+}
+function togglePause() { setPaused(!G.paused); }
+function toggleMute() { Audio2.init(); Audio2.toggle(); $('muteBtn').textContent = Audio2.muted ? '🔇' : '🔊'; renderMenu(); }
+function quitGame() {
+  setPaused(false);
+  if (Net.online && !Net.host) leaveOnline('');
+  else Net.send({ t: 'menu' });
+}
+$('pauseBtn').onclick = togglePause;
+$('pauseOv').onclick = togglePause;
+$('muteBtn').onclick = toggleMute;
+$('quitBtn').onclick = () => {
+  const b = $('quitBtn');
+  if (b.classList.contains('arm')) { b.classList.remove('arm'); b.textContent = '✕'; clearTimeout(b.t); quitGame(); return; }
+  b.classList.add('arm'); b.textContent = Net.online && Net.host ? 'End for everyone?' : 'Quit?'; clearTimeout(b.t);
+  b.t = setTimeout(() => { b.classList.remove('arm'); b.textContent = '✕'; }, 3000);
+};
 $('botBtn').onclick = () => { G.skipBots = !G.skipBots; store.set('mr_skipbots', G.skipBots); renderMenu(); };
 $('copyBtn').onclick = () => { const v = $('lobLink').value; (navigator.clipboard ? navigator.clipboard.writeText(v) : Promise.reject()).then(() => toast('Invite link copied!'), () => { $('lobLink').select(); document.execCommand('copy'); toast('Invite link copied!'); }); };
 $('leaveBtn').onclick = () => leaveOnline('');
@@ -509,28 +556,54 @@ function updateDecor(dt, t) {
 }
 
 /* ---------------- main loop ---------------- */
-let last = performance.now(), stT = 0, fpsN = 0, fpsT = 0, lastFrame = performance.now();
-/* a hidden tab gets no animation frames: keep online games moving (no drawing) so a
-   host or player who switches apps doesn't freeze the room for everyone */
+let last = performance.now(), stT = 0, fpsN = 0, fpsT = 0, lastFrame = performance.now(), simT = performance.now();
+/* Backup clock (a worker timer the browser doesn't throttle). Normally animation frames
+   drive the game. When the browser holds frames back:
+   - page visible but frames throttled (an unfocused or partly covered window in some
+     browsers): keep simulating in real time and keep drawing, so nothing freezes or
+     drops into slow motion;
+   - page hidden: online games keep moving without drawing so nobody freezes the room;
+     local games pause until you come back. */
 Net.every(() => {
   const now = performance.now();
-  if (!Net.online || !G.ev || now - lastFrame < 300) return;
-  const dt = Math.min(0.25, (now - (G.hidT || now - 100)) / 1000); G.hidT = now;
+  if (!G.ev || now - lastFrame < 100) return;
+  if (!document.hidden) { tick(); return; }
+  if (!Net.online) { setPaused(true); simT = now; return; }
+  if (now - simT < 100) return;
+  const dt = Math.min(0.25, (now - simT) / 1000); simT = now;
   if (Replay.active) Replay.stop(true);
   if (Cine.active) Cine.end(true);
   for (let i = 0; i < 5; i++) G.ev && G.ev.update(dt / 5);
   const d = G.ev && G.ev.packState(); if (d && Object.keys(d).length) Net.send({ t: 'st', d }, { local: false });
-}, 100);
+}, 16);
 function frame(now) {
   requestAnimationFrame(frame);
-  let dt = Math.min(0.05, (now - last) / 1000); last = now;
+  const raw = now - last; last = now; lastFrame = now;
+  tick();
+  const q = World.gfx.watch(raw);
+  if (q < 0 && !G.gfxToast) { G.gfxToast = true; toast('Graphics lowered for smoother play (change it on the menu)'); }
+}
+function tick() {
+  /* game time always follows the real clock: a gap of up to 0.25 s is caught up in 50 ms
+     steps, so the game never drops into slow motion; anything longer is a stall */
+  const nowT = performance.now();
+  const full = Math.min(0.25, (nowT - simT) / 1000); simT = nowT;
+  let dt = Math.min(0.05, full);
   const t = World.time;
-  const sdt = dt * G.timeScale;
-  lastFrame = now;
-  // event may need a few sub-steps when fast-forwarding
-  if (Replay.active) Replay.update(dt);
-  else if (G.ev) { const n = G.timeScale > 1 ? 6 : 1; for (let i = 0; i < n; i++) G.ev && G.ev.update(sdt / n); }
-  Cine.update(dt); Crew.update(dt, t);
+  if (G.paused) {
+    World.update(dt); World.render();
+    fpsN++; fpsT += dt; if (fpsT > 1) { $('fps').textContent = Math.round(fpsN / fpsT) + ' fps · paused'; fpsN = 0; fpsT = 0; }
+    return;
+  }
+  const steps = Math.max(1, Math.ceil(full / 0.05 - 1e-6)), sub = full / steps;
+  for (let k = 0; k < steps; k++) {
+    // event may need a few sub-steps when fast-forwarding
+    if (Replay.active) Replay.update(sub);
+    else if (G.ev) { const n = G.timeScale > 1 ? 6 : 1, sdt = sub * G.timeScale; for (let i = 0; i < n; i++) G.ev && G.ev.update(sdt / n); }
+    Cine.update(sub);
+  }
+  dt = full;
+  Crew.update(dt, t);
   if (G.timeScale > 1 && G.ev && G.ev.active && !G.ev.active.cpu) G.timeScale = 1;
   if (decor.on) updateDecor(dt, t);
   if (G.cer) {
@@ -549,7 +622,7 @@ function frame(now) {
   World.update(dt);
   World.render();
   if (G.ev && G.ev.afterRender) G.ev.afterRender();
-  fpsN++; fpsT += dt; if (fpsT > 1) { $('fps').textContent = Math.round(fpsN / fpsT) + ' fps · ' + World_crowdCount + ' fans'; fpsN = 0; fpsT = 0; }
+  fpsN++; fpsT += dt; if (fpsT > 1) { $('fps').textContent = Math.round(fpsN / fpsT) + ' fps · ' + World_crowdCount + ' fans · gfx ' + ['lowest', 'low', 'medium', 'high'][World.gfx.level]; fpsN = 0; fpsT = 0; }
 }
 World.warm();
 requestAnimationFrame(frame);

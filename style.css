@@ -70,7 +70,15 @@ kbd{display:inline-block;background:#fff;color:#111;border-radius:5px;padding:1p
 .bar2{position:relative;height:14px;border-radius:7px;background:#222;overflow:hidden;margin:6px 0;box-shadow:inset 0 0 0 2px rgba(255,255,255,.2)}
 .bar2 .f{position:absolute;left:0;top:0;bottom:0;background:linear-gradient(90deg,#ffd34d,#ff7a1a)}
 #center{position:absolute;top:58%;left:50%;transform:translateX(-50%);text-align:center;font-weight:900;font-size:40px;text-shadow:0 3px 0 #000}
-#skipBtn{position:absolute;right:14px;top:12px;pointer-events:auto;background:rgba(0,0,0,.6)}
+#skipBtn{position:absolute;right:14px;top:58px;pointer-events:auto;background:rgba(0,0,0,.6)}
+#hudBar{position:absolute;right:14px;top:12px;display:flex;gap:6px;pointer-events:auto;z-index:8}
+#hudBar button{min-width:40px;height:38px;padding:0 10px;font-size:17px;background:rgba(0,0,0,.55);border-radius:8px}
+#hudBar #quitBtn.arm{background:#c62828;font-size:14px}
+body.online #pauseBtn{display:none}
+#pauseOv{position:fixed;inset:0;z-index:20;display:flex;flex-direction:column;align-items:center;justify-content:center;background:rgba(5,10,25,.55);pointer-events:auto;cursor:pointer}
+#pauseOv div{font-size:54px;font-weight:900;letter-spacing:6px;color:#ffd34d}
+#pauseOv small{margin-top:8px;opacity:.85}
+.opts button{font-size:13px}
 #touch{position:fixed;left:0;right:0;bottom:120px;display:flex;justify-content:space-between;padding:0 16px;z-index:6;pointer-events:none}
 #touch button{pointer-events:auto;touch-action:none;width:120px;height:120px;border-radius:50%;font-size:20px;background:rgba(43,92,214,.75)}
 #touch #tAct{background:rgba(240,165,0,.8);color:#111}
@@ -89,7 +97,8 @@ td.v{font-family:Consolas,monospace;font-weight:800;text-align:right}
 #lbTabs button{background:rgba(255,255,255,.1);padding:6px 10px}
 #lbTabs button.on{background:#ffd34d;color:#111}
 #toast{position:fixed;top:14px;left:50%;transform:translateX(-50%);background:rgba(0,0,0,.8);padding:8px 16px;border-radius:10px;z-index:30;display:none;font-weight:700}
-#fps{position:fixed;right:6px;bottom:4px;font-size:11px;opacity:.5;z-index:40;font-family:monospace}
+#fps{position:fixed;right:6px;bottom:4px;font-size:11px;opacity:.6;z-index:40;font-family:monospace;display:none}
+#fps.on{display:block}
 @media (max-width:700px){.logo{font-size:36px}#bigMsg{font-size:40px}.pc{min-width:200px}}
 
 #results{align-items:flex-end;background:linear-gradient(90deg,rgba(0,0,0,0) 35%,rgba(5,10,25,.55))}

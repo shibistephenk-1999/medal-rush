@@ -71,6 +71,9 @@ const AthGeo = (() => {
 const _faceMats = new Map();
 function AthFace(style, browCol) {
   const key = style + '_' + browCol; if (_faceMats.has(key)) return _faceMats.get(key);
+  const mk = AthFaceMake(style, browCol); World.share(mk, mk.map); _faceMats.set(key, mk); return mk;
+}
+function AthFaceMake(style, browCol) {
   const tex = World.ctex(256, 256, (g, w, h) => {
     g.clearRect(0, 0, w, h);
     const bc = '#' + new THREE.Color(browCol).multiplyScalar(0.8).getHexString();
@@ -95,7 +98,7 @@ function AthFace(style, browCol) {
   }, 1, 1);
   tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
   const m = new THREE.MeshStandardMaterial({ map: tex, transparent: true, alphaTest: 0.05, roughness: 0.5, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 });
-  _faceMats.set(key, m); return m;
+  return m;
 }
 
 class Athlete {
@@ -158,6 +161,9 @@ class Athlete {
       return { hp, kn, an };
     };
     this.lL = leg(1); this.lR = leg(-1);
+    /* only the big body parts cast shadows: knees, elbows, hands, ears, nose, neck and so on
+       are invisible in a shadow but each one costs a draw call in the shadow pass */
+    this.g.traverse(m => { if (!m.isMesh) return; if ((m.geometry === AthGeo.sphere && m.scale.x < 0.1) || m.geometry === AthGeo.neck || m.geometry === AthGeo.shorts || m.geometry.type === 'TorusGeometry') m.castShadow = false; });
     this.pose = mkPose(); this.tp = mkPose();
     this.phase = Math.random(); this.held = null;
     this.apply();
@@ -191,7 +197,7 @@ class Athlete {
   /* face direction +x etc */
   face(angle) { this.g.rotation.y = angle; }
   setKit(hex) { this.mats.kit.color.setHex(hex); }
-  dispose(scene) { scene.remove(this.g); this.g.traverse(o => { if (o.material && o.material.map) o.material.map.dispose(); }); }
+  dispose(scene) { scene.remove(this.g); World.free(this.g); }
 }
 
 /* small helpers to build equipment */

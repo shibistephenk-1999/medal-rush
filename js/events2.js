@@ -703,7 +703,7 @@ class ArcheryEv extends TurnEv {
   replay() { return false; }
   packState() { const s = this.st; if (!s || !this.ctx.isOwner(s.p) || s.ph === 'fly' || s.ph === 'done') return {}; return { [s.p.id]: [AR_PH.indexOf(s.ph), +s.ax.toFixed(3), +s.ay.toFixed(3)] }; }
   applyState(id, a) { const s = this.st; if (!s || s.p.id !== id || this.ctx.isOwner(s.p) || s.ph === 'fly' || s.ph === 'done') return; s.ph = AR_PH[a[0]] || s.ph; s.ax = a[1]; s.ay = a[2]; }
-  dispose() { super.dispose(); if (this.bow.parent) this.bow.parent.remove(this.bow); this.cv.remove(); World.windFlags.forEach(f => f.userData.w = 0); }
+  dispose() { super.dispose(); if (this.bow.parent) this.bow.parent.remove(this.bow); World.free(this.bow); this.cv.remove(); World.windFlags.forEach(f => f.userData.w = 0); }
 }
 
 /* ---------- registry + programmes ---------- */
