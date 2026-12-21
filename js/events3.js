@@ -279,7 +279,7 @@ class VaultEv extends TurnEv {
       if (s.ph === 'pre') {
         s.at += dt; const u = Math.min(1, s.at / 0.24);
         s.hx = s.x + 1.3 * u; s.hy = 1.0 + 0.6 * u; s.pitch = 1.1 * u;
-        if (u >= 1) { s.ph = 'air'; s.at = 0; s.hx0 = s.hx; Audio2.whoosh(); }
+        if (u >= 1) { s.ph = 'air'; s.at = 0; s.hx0 = s.hx; Audio2.whoosh(); Audio2.effort && Audio2.effort(s.p.ath, 'jump'); }
       } else if (s.ph === 'air') {
         s.at += dt; s.pitch += (s.tuck ? 14 : 3.5) * dt;
         s.hx = s.hx0 + s.vx * s.at; s.hy = 1.6 + s.vy * s.at - 4.9 * s.at * s.at;

@@ -1,26 +1,36 @@
-This is the standard FREE version of the Universal Base Characters Kit, which only contains 
-a portion of the models . You can buy the SOURCE version which has all the models with rigged .blends,
-and Unity(URP), Unreal Engine and Godot projects
-with custom shaders already set up.
+Athlete models
+==============
 
-You can get the other version from the website https://quaternius.com
+ath_m0..m2.glb, ath_f0..f2.glb (bodies, eyes, eyebrows, trainers) and
+hair_m.glb, hair_f.glb (hair styles) were made with MakeHuman, through its
+Blender add-on MPFB 2 (https://static.makehumancommunity.org/mpfb/), from the
+"makehuman_system_assets" asset pack.
 
--------------------------------------------------------
-License:
-CC0 1.0 Universal (CC0 1.0) 
-Public Domain Dedication
+MakeHuman's base mesh, shape targets, skins, eyes, eyebrows, hair and shoes
+are released as CC0 (public domain dedication), and characters exported with
+it are CC0 as well:
+https://static.makehumancommunity.org/about/license.html
+
+License of the assets used and of these files:
+CC0 1.0 Universal (CC0 1.0) Public Domain Dedication
 https://creativecommons.org/publicdomain/zero/1.0/
 
-------------------------------------------------------
-Models by @Quaternius
-Consider supporting me on Patreon!
+Community assets (from the MakeHuman community asset packs,
+https://static.makehumancommunity.org/assets/assetpacks.html)
+--------------------------------------------------------------
+Women's bra: "transparent_bra" by punkduck, CC BY 3.0
+  https://creativecommons.org/licenses/by/3.0/
+Women's briefs: "elvs_lace_panty" (scallopundies) by Elvaerwyn, CC BY
+Women's hair styles in hair_f.glb, from the hair02 pack by Elvaerwyn, CC BY:
+  "elvs_short_side_do", "elvs_katherine_hair", "elvs_hazel_hair"
+  https://creativecommons.org/licenses/by/4.0/
+Face and body detail targets (CC0): "elvs_sunken_cheeks_1" by Elvaerwyn,
+  "mindfront_ear_details" and "mindfront_hand_hypothenar" by Mindfront.
 
-https://www.patreon.com/quaternius
-
--------------------------------------------------------
-Join the Discord Server:
-https://discord.gg/vJqnRUYRfT
-
-athlete_m.glb and athlete_f.glb were built from the free Standard version of
-Quaternius Universal Base Characters (CC0): unused channels stripped, hair and
-eyebrows merged onto the body skeleton, textures resized.
+Changes made for Medal Rush: three builds per sex set with MakeHuman's macro
+sliders plus the three detail targets above, the "game_engine" skeleton posed
+to a T-pose as the rest pose, bodies simplified, the garments fitted and baked
+to each body and recoloured in team colours in the game, hair simplified,
+textures resized and compressed, meshes Draco-compressed. The men's running
+shorts and the trainers' fit were generated for the game from the bodies' own
+surfaces (they are not MakeHuman clothes).

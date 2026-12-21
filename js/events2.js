@@ -135,7 +135,7 @@ class TripleJumpEv extends RunupEv {
     const d = this.distance(v, ang) * (TJF[0] + TJF[1] * g1 + TJF[2] * g1 * g2) - (0.05 + r() * 0.45 * (1.2 - sk));
     return r() < 0.12 * (1.25 - sk) ? { val: null, ok: false } : { val: +d.toFixed(2), ok: true };
   }
-  onRelease(s) { Audio2.whoosh(); }
+  onRelease(s) { Audio2.whoosh(); Audio2.effort && Audio2.effort(s.p.ath, 'jump'); }
   segLen(f, i) { let m = 1; for (let k = 1; k <= i; k++) m *= tjG(f.q[k]); return TJF[i] * f.d * m; }
   segT(f) { return 0.3 + f.L * 0.062; }
   input(p, kind, down, ts) {
@@ -253,7 +253,7 @@ class ThrowEv extends RunupEv {
     const ang = s.m * 80, foul = !!late || ang < 8 || ang > 72, d = late ? 2 : this.distance(s.Q, ang);
     this.ctx.send({ t: 'rel', pid: s.p.id, x: this.T.x + 1.4, v: +s.Q.toFixed(3), ang: +ang.toFixed(2), d: +d.toFixed(3), meas: foul ? null : +d.toFixed(2), foul });
   }
-  onRelease(s) { Audio2.whoosh(); s.fl.side = (this.rnd() < 0.5 ? -1 : 1); }
+  onRelease(s) { Audio2.whoosh(); Audio2.effort && Audio2.effort(s.p.ath, this.kind === 'shot' ? 'throw' : 'heave'); s.fl.side = (this.rnd() < 0.5 ? -1 : 1); }
   update(dt) {
     this.t += dt; this.tt += dt; this.wall = performance.now();
     const s = this.st; if (!s) return;
@@ -427,7 +427,7 @@ class BarEv extends TurnEv {
     s.ph = 'air'; s.x = m.x; s.fl = { x0: m.x, v: m.v, q: m.q, H: m.H, ok: m.ok, balk: m.balk, t: 0 }; this.rec.mark('rel');
     if (this.ctx.isLocalHuman(s.p) && !m.balk) TV.pop(m.q > 0.85 ? 'PERFECT TAKE-OFF!' : m.q > 0.5 ? 'GOOD TAKE-OFF' : 'LATE TAKE-OFF', m.q > 0.5 ? 'green small' : 'red small', 1000);
     if (m.balk) TV.pop('RAN THROUGH', 'red', 1400);
-    Audio2.whoosh();
+    Audio2.whoosh(); if (!m.balk) Audio2.effort && Audio2.effort(s.p.ath, 'jump');
   }
   update(dt) {
     this.t += dt; this.tt += dt; this.wall = performance.now();

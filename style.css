@@ -213,3 +213,14 @@ button.sm{padding:5px 10px;font-size:13px}
 .bxpop.big{font-size:46px}.bxpop.ko{font-size:60px;color:#fff;text-shadow:0 5px 0 #d62828,0 0 22px rgba(255,60,60,.7)}
 .bxpop.gb{color:#9be7ff;text-shadow:0 4px 0 #1f4fa8}.bxpop.whiff{font-size:24px;color:#ddd;text-shadow:0 3px 0 #555}
 @keyframes bxPop{0%{opacity:0;transform:translate(-50%,-50%) rotate(var(--r)) scale(2.4)}15%{opacity:1;transform:translate(-50%,-50%) rotate(var(--r)) scale(.9)}25%{transform:translate(-50%,-50%) rotate(var(--r)) scale(1)}75%{opacity:1}100%{opacity:0;transform:translate(-50%,-110%) rotate(var(--r)) scale(1.05)}}
+
+/* character picker (private room) */
+.chars{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin:6px 0 4px}
+.chc{display:flex;flex-direction:column;align-items:center;gap:2px;padding:5px 3px;border-radius:9px;background:rgba(255,255,255,.06);border:2px solid transparent;cursor:pointer;text-align:center;font-size:12px;position:relative}
+.chc:hover{background:rgba(255,255,255,.12)}
+.chc.on{border-color:#ffd34d;background:rgba(255,211,77,.14)}
+.chc .por{width:100%;aspect-ratio:4/5;object-fit:cover;border-radius:6px;background:#2a3140}
+.chc .rnd{display:flex;align-items:center;justify-content:center;font-size:28px;font-weight:800;color:#8a93a8}
+.chc span{color:#9aa3b5;font-size:10.5px;line-height:1.1}
+.chc i{position:absolute;top:3px;right:3px;font-style:normal;font-size:9.5px;background:#000a;border-radius:5px;padding:1px 4px;max-width:90%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+

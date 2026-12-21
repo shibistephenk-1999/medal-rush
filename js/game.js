@@ -14,6 +14,16 @@ const COLORS = [0xd62828, 0x1d4ed8, 0x16a34a, 0xf59e0b, 0x9333ea, 0x0891b2, 0xdb
 const SKINS = [0xf1c7a5, 0xe0ac82, 0xc68c62, 0x9c6a45, 0x6e4a30, 0x4a2f1f];
 const HAIRS = [0x1b120c, 0x3b2414, 0x6b4423, 0xc9a25b, 0x111111, 0x8a3b12];
 // bot names with the body that goes with them (bt 0 = male, 1 = female)
+/* the character roster players pick from in a private room: body type, build, skin, hair colour and style.
+   Two players may pick the same one: they keep the same look and differ only in outfit colour. */
+const CHARS = [
+  { name: 'Marcus', role: 'Sprinter', bt: 0, build: 0, skin: 3, hair: 0, hs: 0 },
+  { name: 'Dante', role: 'Power', bt: 0, build: 1, skin: 4, hair: 1, hs: 1 },
+  { name: 'Leo', role: 'Tall & lean', bt: 0, build: 2, skin: 2, hair: 2, hs: 2 },
+  { name: 'Mia', role: 'Sprinter', bt: 1, build: 0, skin: 1, hair: 3, hs: 0 },
+  { name: 'Zara', role: 'Power', bt: 1, build: 1, skin: 3, hair: 4, hs: 1 },
+  { name: 'Elena', role: 'Tall & lean', bt: 1, build: 2, skin: 0, hair: 5, hs: 2 },
+];
 const CPU_NAMES = ['Ari Kallio', 'Mateo Ruiz', 'Kenji Sato', 'Tomas Novak', 'Jabari Okoro', 'Lucas Moreau', 'Ravi Menon', 'Elias Berg', 'Femi Adeyemi', 'Nils Strand', 'Diego Santos', 'Yuto Mori', 'Sami Haddad', 'Owen Price'].map(n => [n, 0])
   .concat(['Maya Lindqvist', 'Amara Nwosu', 'Sofia Marin', 'Aiko Tanaka', 'Lena Kovac', 'Priya Nair', 'Zara Haddad', 'Chloe Martin', 'Ines Duarte', 'Nadia Petrova', 'Freya Holm', 'Lucia Romero', 'Hana Mori', 'Ada Okafor'].map(n => [n, 1]));
 const POINTS = [10, 8, 6, 5, 4, 3, 2, 1];
@@ -88,13 +98,16 @@ const ctx = {
 
 /* ---------------- participants ---------------- */
 function buildAthlete(spec) {
-  const a = new Athlete({ color: spec.color, color2: spec.color2, skin: spec.skin, hair: spec.hair, hairStyle: spec.hs, number: spec.num, band: spec.band, bt: spec.bt != null ? spec.bt : (spec.num || 0) % 2 });
+  const a = new Athlete({ color: spec.color, color2: spec.color2, skin: spec.skin, hair: spec.hair, hairStyle: spec.hs, number: spec.num, band: spec.band, build: spec.build, bt: spec.bt != null ? spec.bt : (spec.num || 0) % 2 });
   World.scene.add(a.g); a.g.visible = false;
   return a;
 }
 function makeSpecs(humans, cpuN) {
   const specs = []; let num = 101 + Math.floor(Math.random() * 600);
-  humans.forEach((h, i) => specs.push({ id: 'p' + i + '_' + h.owner.slice(-4), name: h.name.slice(0, 16) || 'Player', color: h.color, color2: 0x15151a, owner: h.owner, cpu: false, skill: 1, ks: h.ks || 0, skin: SKINS[(Math.random() * SKINS.length) | 0], hair: HAIRS[(Math.random() * HAIRS.length) | 0], hs: (Math.random() * 3) | 0, bt: Math.random() < 0.5 ? 1 : 0, num: num++, band: Math.random() < 0.3 }));
+  humans.forEach((h, i) => { const c = CHARS[h.ch]; specs.push({ id: 'p' + i + '_' + h.owner.slice(-4), name: h.name.slice(0, 16) || 'Player', color: h.color, color2: 0x15151a, owner: h.owner, cpu: false, skill: 1, ks: h.ks || 0, skin: SKINS[(Math.random() * SKINS.length) | 0], hair: HAIRS[(Math.random() * HAIRS.length) | 0], hs: (Math.random() * 3) | 0, bt: Math.random() < 0.5 ? 1 : 0, num: num++, band: Math.random() < 0.3 });
+    if (c) Object.assign(specs[specs.length - 1], { skin: SKINS[c.skin], hair: HAIRS[c.hair], hs: c.hs, bt: c.bt, build: c.build, ch: h.ch, band: false }); });
+  // same character picked twice: same look, but never the same outfit colour
+  specs.forEach((s, i) => { if (s.ch != null && specs.some((o, j) => j < i && o.ch === s.ch && o.color === s.color)) s.color = COLORS.find(c => !specs.some(o => o.color === c)) || s.color; });
   const used = new Set(specs.map(s => s.color)); const names = CPU_NAMES.slice().sort(() => Math.random() - 0.5);
   for (let i = 0; i < cpuN; i++) {
     let col = COLORS.find(c => !used.has(c)) || (Math.random() * 0xffffff) | 0; used.add(col);
@@ -105,7 +118,7 @@ function makeSpecs(humans, cpuN) {
 
 /* ---------------- session flow (host decides, everyone follows) ---------------- */
 function hostStartSession(program) {
-  const humans = Net.online ? G.lobby.players.filter(p => AC.status(p.id) === 'ok').map(p => ({ name: p.name, color: p.color, owner: p.id, ks: 0 })) : G.locals.map((l, i) => ({ name: l.name, color: l.color, owner: Net.myId, ks: i }));
+  const humans = Net.online ? G.lobby.players.filter(p => AC.status(p.id) === 'ok').map(p => ({ name: p.name, color: p.color, owner: p.id, ks: 0, ch: p.ch })) : G.locals.map((l, i) => ({ name: l.name, color: l.color, owner: Net.myId, ks: i }));
   const cpuN = Net.online ? +$('cpuN2').value : G.cpuN;
   const specs = makeSpecs(humans, Math.max(0, Math.min(cpuN, 8 - humans.length)));
   Net.send({ t: 'sess', id: Math.random().toString(36).slice(2, 8), parts: specs, program });
@@ -353,7 +366,7 @@ Net.onMsg = m => {
     case 'final': if (fromHost(m)) onFinal(); return;
     case 'menu': if (fromHost(m)) backToMenu(); return;
     case 'hello': if (Net.host && Net.online) { lobbyHello(m); AC.onReport(m.f, m.ac); } return;
-    case 'ping': if (Net.host && Net.online) { AC.onReport(m.f, m.ac); G.lobby.seen.set(m.f, performance.now()); if (!G.lobby.players.find(p => p.id === m.f) && m.name) lobbyHello(m); } return;
+    case 'ping': if (Net.host && Net.online) { AC.onReport(m.f, m.ac); G.lobby.seen.set(m.f, performance.now()); const lp = G.lobby.players.find(p => p.id === m.f); if (!lp && m.name) lobbyHello(m); else if (lp && chOf(m.ch) !== lp.ch) { lp.ch = chOf(m.ch); pushLobby(); if (G.screen === 'lobby') renderLobby(); } } return;
     case 'lobby': if (!Net.host) lobbyUpdate(m); return;
     case 'sync?': if (Net.host && Net.online) { const c = G.crit || {}; Net.send({ t: 'sync', to: m.f, stage: G.sess ? G.stage : 'menu', sess: G.sess ? c.sess : null, ev: c.ev || null, res: c.res || null }, { local: false }); } return;
     case 'sync': if (!Net.host && m.to === Net.myId && fromHost(m)) onSync(m); return;
@@ -372,12 +385,13 @@ function fromHost(m) { return !Net.online || m.f === Net.myId && Net.host || m.f
 
 /* ---------------- online lobby ---------------- */
 function myName() { return (G.locals[0] && G.locals[0].name) || 'Player'; }
+function myChar() { const c = +store.get('mr_char', -1); return CHARS[c] ? c : -1; }
 function myColor() { return (G.locals[0] && G.locals[0].color) || COLORS[0]; }
 async function hostOnline() {
   AC.reset();
   $('netErr').textContent = 'Opening a room…';
   try { await Net.hostRoom(); } catch (e) { $('netErr').textContent = e.message; Net.leave(); return; }
-  G.lobby = { players: [{ id: Net.myId, name: myName(), color: myColor() }], seen: new Map(), hostId: Net.myId, iv: 0 };
+  G.lobby = { players: [{ id: Net.myId, name: myName(), color: myColor(), ch: myChar() }], seen: new Map(), hostId: Net.myId, iv: 0 };
   $('netErr').textContent = '';
   G.lobby.iv = Net.every(() => {
     // players whose phone slept or who switched apps get a long grace period; a closed tab sends 'bye'
@@ -396,7 +410,7 @@ function lobbyHello(m) {
   if (!G.lobby.players.find(p => p.id === m.f)) {
     if (G.lobby.players.length >= 8) return;
     let col = m.color; if (G.lobby.players.some(p => p.color === col)) col = COLORS.find(c => !G.lobby.players.some(p => p.color === c)) || col;
-    G.lobby.players.push({ id: m.f, name: String(m.name || 'Guest').slice(0, 16), color: col }); toast(String(m.name || 'Guest').slice(0, 16) + ' joined!'); Audio2.beep(true);
+    G.lobby.players.push({ id: m.f, name: String(m.name || 'Guest').slice(0, 16), color: col, ch: chOf(m.ch) }); toast(String(m.name || 'Guest').slice(0, 16) + ' joined!'); Audio2.beep(true);
   }
   pushLobby();
 }
@@ -408,11 +422,11 @@ async function joinOnline(code) {
   const t0 = performance.now();
   G.lobby.iv = Net.every(() => {
     if (!G.joined && !G.wasJoined) {
-      Net.send({ t: 'hello', name: myName(), color: myColor(), ac: AC.report() }, { local: false });
+      Net.send({ t: 'hello', name: myName(), color: myColor(), ch: myChar(), ac: AC.report() }, { local: false });
       if (performance.now() - t0 > 20000) { leaveOnline('Room ' + code + ' was not found. Check the code, or ask your friend to create a new room.'); }
     } else {
       // ping doubles as a re-join if the host dropped us
-      Net.send({ t: 'ping', name: myName(), color: myColor(), ac: AC.report() }, { local: false });
+      Net.send({ t: 'ping', name: myName(), color: myColor(), ch: myChar(), ac: AC.report() }, { local: false });
       const quiet = performance.now() - G.lastHost;
       if (quiet > 6000) { Net.wake(); netBanner('Reconnecting to the host…'); }
       if (quiet > 120000) leaveOnline('Lost the connection to the host.');
@@ -442,13 +456,28 @@ function leaveOnline(msg) {
   endEvent(); G.sess = null; World.conf.stop(); G.athletes.forEach(a => a.dispose(World.scene)); G.athletes.clear(); menuDecor(true);
   show('menu'); renderMenu(); if (msg) $('netErr').textContent = msg;
 }
+function chOf(v) { v = Math.floor(+v); return CHARS[v] ? v : -1; }
+/* character picker in the room: Random plus the roster; your pick is sent with every ping */
+function renderCharPick() {
+  const el = $('lobChars'); if (!el) return; const mine = myChar();
+  const taken = {}; G.lobby.players.forEach(p => { if (p.id !== Net.myId && CHARS[p.ch]) (taken[p.ch] = taken[p.ch] || []).push(p.name); });
+  el.innerHTML = `<div class="chc${mine < 0 ? ' on' : ''}" data-c="-1"><div class="por rnd">?</div><b>Random</b><span>Surprise me</span></div>` +
+    CHARS.map((c, i) => `<div class="chc${mine === i ? ' on' : ''}" data-c="${i}" title="${taken[i] ? 'Also picked by ' + esc(taken[i].join(', ')) + ' - you will get a different outfit colour' : ''}"><img class="por" src="assets/portraits/c${i}.jpg?v=1" alt=""><b>${c.name}</b><span>${c.role}</span>${taken[i] ? '<i>also ' + esc(taken[i][0]) + '</i>' : ''}</div>`).join('');
+  el.querySelectorAll('.chc').forEach(d => d.onclick = () => {
+    store.set('mr_char', +d.dataset.c);
+    const me = G.lobby.players.find(p => p.id === Net.myId); if (me) me.ch = myChar();
+    if (Net.host) pushLobby(); else Net.send({ t: 'ping', name: myName(), color: myColor(), ch: myChar(), ac: AC.report() }, { local: false });
+    Audio2.tap(); renderLobby();
+  });
+}
 function renderLobby() {
+  renderCharPick();
   $('lobCode').textContent = Net.code;
   $('lobLink').value = location.origin + location.pathname + '?room=' + Net.code;
   $('lobNet').textContent = Net.brokersUp ? `Relay connected (${Net.brokersUp}/3 servers) - friends on any network can join.` : 'Connecting to the relay…';
   const acOf = p => Net.host ? AC.status(p.id) : (p.ac || 'checking'), whyOf = p => Net.host ? AC.why(p.id) : p.acw;
   const badge = p => p.id === G.lobby.hostId ? '' : acOf(p) === 'ok' ? ' <span class="ac ok" title="Passed the anti-cheat check">✅ checked</span>' : acOf(p) === 'fail' ? ` <span class="ac bad" title="${esc(AC.WHY[whyOf(p)] || '')}">⛔ blocked</span>` : ' <span class="ac wait">⏳ anti-cheat check…</span>';
-  $('lobList').innerHTML = G.lobby.players.map(p => `<div class="lp"><span class="dot" style="background:${hex(p.color)}"></span>${esc(p.name)}${p.id === (G.lobby.hostId) ? ' <span class="muted">(host)</span>' : ''}${p.id === Net.myId ? ' <span class="muted">(you)</span>' : ''}${badge(p)}</div>`).join('') || '<div class="muted">Connecting…</div>';
+  $('lobList').innerHTML = G.lobby.players.map(p => `<div class="lp"><span class="dot" style="background:${hex(p.color)}"></span>${esc(p.name)}${CHARS[p.ch] ? ' <span class="muted">as ' + CHARS[p.ch].name + '</span>' : ''}${p.id === (G.lobby.hostId) ? ' <span class="muted">(host)</span>' : ''}${p.id === Net.myId ? ' <span class="muted">(you)</span>' : ''}${badge(p)}</div>`).join('') || '<div class="muted">Connecting…</div>';
   const me = G.lobby.players.find(p => p.id === Net.myId);
   $('lobAC').classList.toggle('hidden', !(me && !Net.host && acOf(me) === 'fail'));
   if (me && !Net.host && acOf(me) === 'fail') $('lobAC').textContent = `⛔ You failed the anti-cheat check: ${AC.WHY[whyOf(me)] || 'unknown'}. You can watch, but you can't play. Turn off anything that changes the game, then reload the page.`;

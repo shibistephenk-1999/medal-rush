@@ -200,7 +200,7 @@ class Athlete {
   handPos(side, out) { this.grip = performance.now(); const w = side ? this.aL.wr : this.aR.wr; w.updateWorldMatrix(true, false); return out.setFromMatrixPosition(w.matrixWorld); }
   /* face direction +x etc */
   face(angle) { this.g.rotation.y = angle; }
-  setKit(hex) { this.mats.kit.color.setHex(hex); if (this.model) this.model.U.uKit.value.setHex(hex); }
+  setKit(hex) { this.mats.kit.color.setHex(hex); if (this.model) this.model.U.uKit.value.setHex(hex).convertSRGBToLinear(); }
   dispose(scene) { if (typeof AthModels !== 'undefined') AthModels.remove(this); scene.remove(this.g); World.free(this.g); }
 }
 

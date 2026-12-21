@@ -1,7 +1,10 @@
 'use strict';
 /* ============================================================
-   REAL BODIES: the athletes wear rigged 3D bodies (Quaternius
-   "Universal Base Characters", CC0, see assets/models/LICENSE.txt).
+   REAL BODIES: the athletes wear rigged 3D bodies made with
+   MakeHuman (MPFB for Blender; every asset CC0, see
+   assets/models/LICENSE.txt): three builds for men and for women
+   (sprinter, power, tall and lean) and hair styles that are fitted
+   onto whichever body wears them.
    The game's own skeleton (Athlete: pelvis, spine, arms, legs)
    still does all the posing, ragdolls and online sync; every frame
    its joint rotations are copied onto the model's bones. Kit colours
@@ -9,10 +12,10 @@
    soft tissue plus a little head lag.
    ============================================================ */
 const AthModels = (() => {
-  const T = {};                       // 'm' | 'f' -> prepared template
+  const T = {};                       // 'm0'..'m2' | 'f0'..'f2' -> prepared body template
+  const HR = {};                      // 'm' | 'f' -> hair styles: { names, meshes, J, avg }
   const live = new Set();             // athletes waiting for, or wearing, a body
   let ready = false, failed = false;
-  const HAIR = { m: [['Hair_SimpleParted'], ['Hair_Buzzed'], ['Hair_Buzzed', 'Hair_Beard']], f: [['Hair_Long'], ['Hair_Buns'], ['Hair_BuzzedFemale']] };
   const V = () => new THREE.Vector3(), Q = () => new THREE.Quaternion();
   const _v = V(), _v2 = V(), _q = Q(), _q2 = Q(), _m = new THREE.Matrix4(), _s = V();
 
@@ -32,13 +35,19 @@ const AthModels = (() => {
     const L = (J.upperarm_l.x * front > 0) ? 'l' : 'r', R = L === 'l' ? 'r' : 'l';
     body.geometry.computeBoundingBox(); const H = body.geometry.boundingBox.max.y;
     paintMasks(body.geometry, J, L, R, front, H, fem);
+    // second UV map from the build: on the body, 1 where a garment covers it; on the kit, distance to its edge
+    const uv2to = (geo, name, k) => { const a = geo.attributes.uv2; if (!a) return; const n = a.count, d = new Float32Array(n * k);
+      for (let i = 0; i < n; i++) { d[i * k] = a.getX(i); if (k > 1) d[i * k + 1] = a.getY(i); } geo.deleteAttribute('uv2'); geo.setAttribute(name, new THREE.BufferAttribute(d, k)); };
+    uv2to(body.geometry, 'aCover', 1);
+    if (!body.geometry.attributes.aCover) body.geometry.setAttribute('aCover', new THREE.BufferAttribute(new Float32Array(body.geometry.attributes.position.count), 1));
+    ['KitTop', 'KitBottom'].forEach(k => { if (meshes[k]) { uv2to(meshes[k].geometry, 'aEdge', 2); paintMasks(meshes[k].geometry, J, L, R, front, H, fem); } });
     const hipY = (J.thigh_l.y + J.thigh_r.y) / 2, kneeY = (J.calf_l.y + J.calf_r.y) / 2, ankY = (J.foot_l.y + J.foot_r.y) / 2;
     const shX = Math.abs(J.upperarm_l.x), armpitY = J.upperarm_l.y - 0.09;
     const kitLines = { z: null,
       y: new THREE.Vector4(ankY + 0.035, kneeY + (hipY - kneeY) * 0.5, J.spine_01.y + 0.02, J.neck_01.y - 0.02),   // shoe top, shorts hem, waistband, neck base
       x: new THREE.Vector4(0.055, shX * 0.62, armpitY, shX * 0.55 + Math.abs(J.hand_l.x) * 0.45)                 // strap inner, strap outer, armpit height, sleeve end (suits)
     };
-    Object.values(meshes).forEach(m => { if (m !== body) jiggleWeights(m.geometry, J, front, m.name); });
+    Object.values(meshes).forEach(m => { if (m !== body && !/^Kit/.test(m.name)) jiggleWeights(m.geometry, J, front, m.name); });
     // bib spots on the chest (front) and back
     const pos = body.geometry.attributes.position, bibY = J.spine_01.y + (J.spine_03.y - J.spine_01.y) * 0.62;
     let fz = -1e9, bz = 1e9;
@@ -66,14 +75,36 @@ const AthModels = (() => {
     for (let i = 0; i < pos.count; i++) { const y = pos.getY(i); if (Math.abs(y - hy) < 0.015 && pos.getX(i) > hx - 0.005) { const x = pos.getX(i); if (x > hx) { hx = x; } } }
     for (let i = 0; i < pos.count; i++) { const y = pos.getY(i), x = pos.getX(i); if (Math.abs(y - hy) < 0.015 && x > hx - 0.012) { hz += pos.getZ(i) * front; hn++; } }
     const hip = { x: hx + 0.004, y: hy, z: hn ? hz / hn : J.pelvis.z * front };
-    return { scene, meshes, body, J, L, R, front, H, kitLines, band, fem, hip, bibW: 0, bib: { y: bibY, f: fz, b: bz }, skinAvg: avgColor(body.material.map, true), hairAvg: avgColor((meshes.Hair_Buzzed || meshes.Hair_Long || body).material.map, false) };
+    const avg = {}; Object.entries(meshes).forEach(([k, m]) => { if (m !== body && m.material.map) avg[k] = avgColor(m.material.map, false); });
+    const boneIx = {}; body.skeleton.bones.forEach((b, i) => boneIx[b.name] = i);
+    return { scene, meshes, body, J, L, R, front, H, kitLines, band, fem, hip, bibW: 0, bib: { y: bibY, f: fz, b: bz }, skinAvg: avgColor(body.material.map, true), avg, boneIx, hairFit: {} };
+  }
+  /* hair styles come in one file per sex, made on one reference body. Each style is fitted to a body once: moved and
+     scaled from the reference head to this body's head, then bound to this body's skeleton in dress(). */
+  function prepHair(gltf) {
+    const scene = gltf.scene; scene.updateMatrixWorld(true);
+    const meshes = {}; scene.traverse(o => { if (o.isSkinnedMesh) meshes[o.name] = o; });
+    const any = Object.values(meshes)[0], bones = {}; any.skeleton.bones.forEach(b => bones[b.name] = b);
+    const J = { Head: bones.Head.getWorldPosition(V()), neck_01: bones.neck_01.getWorldPosition(V()) };
+    const avg = {}; Object.entries(meshes).forEach(([k, m]) => avg[k] = avgColor(m.material.map, false));
+    return { names: Object.keys(meshes).sort(), meshes, J, avg };
+  }
+  function fitHair(t, hr, name) {
+    if (t.hairFit[name]) return t.hairFit[name];
+    const src = hr.meshes[name], geo = src.geometry.clone(), P = geo.attributes.position;
+    const s = t.J.Head.distanceTo(t.J.neck_01) / hr.J.Head.distanceTo(hr.J.neck_01), a = hr.J.Head, b = t.J.Head;
+    for (let i = 0; i < P.count; i++) P.setXYZ(i, (P.getX(i) - a.x) * s + b.x, (P.getY(i) - a.y) * s + b.y, (P.getZ(i) - a.z) * s + b.z);
+    P.needsUpdate = true; geo.computeBoundingSphere();
+    jiggleWeights(geo, t.J, t.front, name);
+    World.share(geo, src.material, src.material.map, src.material.normalMap);
+    return (t.hairFit[name] = { geo, names: src.skeleton.bones.map(x => x.name), map: src.material.map, nmap: src.material.normalMap, avg: hr.avg[name] });
   }
   /* average colour (linear) of a texture, ignoring the grey underwear when it is skin */
   function avgColor(tex, skinOnly) {
     try {
       const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d'); g.drawImage(tex.image, 0, 0, 64, 64);
       const d = g.getImageData(0, 0, 64, 64).data; let r = 0, gg = 0, b = 0, n = 0;
-      for (let i = 0; i < d.length; i += 4) { const R = d[i], G2 = d[i + 1], B = d[i + 2]; if (skinOnly && (R - B < 25)) continue; r += R; gg += G2; b += B; n++; }
+      for (let i = 0; i < d.length; i += 4) { const R = d[i], G2 = d[i + 1], B = d[i + 2]; if (d[i + 3] < 128) continue; if (skinOnly && (R - B < 25)) continue; r += R; gg += G2; b += B; n++; }
       const lin = v => Math.pow(v / n / 255, 2.2); return n ? new THREE.Color(lin(r), lin(gg), lin(b)) : new THREE.Color(0.5, 0.35, 0.25);
     } catch (e) { return skinOnly ? new THREE.Color(0.55, 0.32, 0.22) : new THREE.Color(0.3, 0.3, 0.3); }
   }
@@ -118,23 +149,46 @@ const AthModels = (() => {
   /* hair swings more the further it hangs below the crown; beards and brows barely move */
   function jiggleWeights(geo, J, front, name) {
     const P = geo.attributes.position, n = P.count, jig = new Float32Array(n * 2);
-    const top = J.Head.y + 0.2, k = /Long|Buns/.test(name) ? 1.4 : /Beard/.test(name) ? 0.5 : /Eye/.test(name) ? 0 : 0.35;
+    const top = J.Head.y + 0.2, k = /Long|Buns|long|ponytail|braid|bob/.test(name) ? 1.4 : /Beard/.test(name) ? 0.5 : /Eye|Shoes/.test(name) ? 0 : 0.35;
     for (let i = 0; i < n; i++) { const y = P.getY(i), z = P.getZ(i) * front; jig[i * 2] = k * Math.min(1, Math.max(0, (top - y) / 0.3)) * (z < 0 ? 1 : 0.6); }
     geo.setAttribute('aJig', new THREE.BufferAttribute(jig, 2));
     if (!geo.attributes.aKit) geo.setAttribute('aKit', new THREE.BufferAttribute(new Float32Array(n * 4), 4));
   }
 
   /* ---------- materials ---------- */
-  function bodyMat(map, U) {
-    const m = World.toon({ map }); m.skinning = true;
-    const base = m.onBeforeCompile;
+  /* the game's light ramp (dark, mid, lit) without the hard steps: real bodies would look blotchy in flat bands */
+  const softRamp = (() => { const n = 32, d = new Uint8Array(n * 4);
+    for (let i = 0; i < n; i++) { const x = i / (n - 1), s = x * x * (3 - 2 * x), v = Math.round(48 + 80 * s); d.set([v, v, v, 255], i * 4); }
+    const t = new THREE.DataTexture(d, n, 1, THREE.RGBAFormat); t.minFilter = t.magFilter = THREE.LinearFilter; t.generateMipmaps = false; t.needsUpdate = true; return t; })();
+  /* realistic look: physically based materials (the scene's sky light, sun and shadows do the shading), textures in
+     sRGB, a warm glow where light passes into the skin, and fine pores so it isn't airbrushed plastic */
+  const lin = h => new THREE.Color(h).convertSRGBToLinear();
+  const srgb = t => { if (t && t.encoding !== THREE.sRGBEncoding) { t.encoding = THREE.sRGBEncoding; t.needsUpdate = true; } return t; };
+  const SKIN_FX = `
+    // light that enters the skin and comes back out warm: lifts the shadow side and the edges a little
+    float nvS = clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0);
+    outgoingLight += diffuseColor.rgb * vec3(0.20, 0.07, 0.045) * (0.55 + 0.45 * (1.0 - nvS)) * uSSS;`;
+  function pbr(o, skin) {
+    const m = new THREE.MeshStandardMaterial(Object.assign({ roughness: 0.55, metalness: 0, envMapIntensity: 0.7 }, o));
+    m.userData.skin = !!skin; return m;
+  }
+  function bodyMat(map, U, skin = true) {
+    const m = pbr({ map: srgb(map), roughness: skin ? 0.52 : 0.6 }, skin); m.skinning = true;
     m.onBeforeCompile = sh => {
-      base(sh); Object.assign(sh.uniforms, U);
-      sh.vertexShader = 'attribute vec4 aKit;\nattribute vec2 aJig;\nuniform vec3 uJig, uJig2;\nvarying vec4 vKit;\nvarying vec3 vBind;\n' + sh.vertexShader
-        .replace('#include <skinning_vertex>', '#include <skinning_vertex>\n transformed += uJig * aJig.x + uJig2 * aJig.y; vKit = aKit; vBind = position;');
-      sh.fragmentShader = 'uniform vec3 uKit, uKit2, uShoe, uTint, uSkinC; uniform float uSuit, uPaint, uFront; uniform float uFem; uniform vec4 uKY, uKX, uKZ;\nvarying vec4 vKit;\nvarying vec3 vBind;\n' + sh.fragmentShader
+      Object.assign(sh.uniforms, U, { uSSS: { value: skin ? 1 : 0 } });
+      sh.fragmentShader = 'uniform float uSSS;\n' + sh.fragmentShader
+        .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+          // pores and fine texture: tiny variations in shine across the skin (in body space, so they stay put as it moves)
+          float pr = fract(sin(dot(floor(vBind * 700.0), vec3(12.9898, 78.233, 37.719))) * 43758.5453);
+          roughnessFactor = clamp(roughnessFactor + (pr - 0.5) * 0.18 * uSSS, 0.25, 1.0);`)
+        .replace('gl_FragColor = vec4( outgoingLight, diffuseColor.a );', SKIN_FX + '\n gl_FragColor = vec4( outgoingLight, diffuseColor.a );');
+      sh.vertexShader = 'attribute vec4 aKit;\nattribute vec2 aJig;\nattribute float aCover;\nuniform vec3 uJig, uJig2;\nvarying vec4 vKit;\nvarying vec3 vBind;\nvarying float vCov;\n' + sh.vertexShader
+        .replace('#include <skinning_vertex>', '#include <skinning_vertex>\n transformed += uJig * aJig.x + uJig2 * aJig.y; vKit = aKit; vBind = position; vCov = aCover;');
+      sh.fragmentShader = 'uniform vec3 uKit, uKit2, uShoe, uTint, uSkinC; uniform float uSuit, uPaint, uFront; uniform float uFem; uniform vec4 uKY, uKX, uKZ;\nvarying vec4 vKit;\nvarying vec3 vBind;\nvarying float vCov;\n' + sh.fragmentShader
         .replace('#include <map_fragment>', `#include <map_fragment>
-          if (uPaint > 0.5) {
+          // athletes wear real garments (separate meshes): the skin they cover is not drawn, so it can never poke through
+          if (uPaint > 0.5 && uSuit < 0.5 && vCov > 0.5) discard;
+          if (uPaint > 0.5 && uSuit > 0.5) {
             // kit lines drawn on the body's rest shape (T-pose, metres): tank top, shorts, shoes; officials get full suits
             vec3 tx = diffuseColor.rgb; float lum = dot(tx, vec3(0.3, 0.59, 0.11));
             vec3 fab = vec3(clamp(0.55 + lum * 1.1, 0.65, 1.12));
@@ -154,47 +208,85 @@ const AthModels = (() => {
             float cut = mix(uKZ.z, mix(uKZ.w, uKZ.z + (uKZ.w - uKZ.z) * 0.45, step(fz, 0.0)), smoothstep(0.025, 0.15, ax));
             float briefs = smoothstep(cut - 0.004, cut + 0.004, y) * (1.0 - smoothstep(uKZ.y - 0.004, uKZ.y + 0.004, y)) * step(ax, 0.3);
             float sho = clamp(mix(shorts, briefs, uFem * (1.0 - uSuit)) + uSuit * leg, 0.0, 1.0) * (1.0 - top);
-            float shoe = step(y, uKY.x);
             vec3 c = tx * uTint;
-            // the model's texture has grey underwear painted on: show skin there unless the kit covers it
-            float grey = (1.0 - smoothstep(0.015, 0.05, tx.r - tx.b)) * step(y, uKY.w);
-            c = mix(c, uSkinC * clamp(lum * 2.2, 0.8, 1.1), grey);
             c = mix(c, uKit * fab, top); c = mix(c, uKit2 * fab, sho);
-            c = mix(c, mix(uShoe * fab, vec3(0.08), step(y, 0.018)), shoe);
             diffuseColor.rgb = c;
           } else diffuseColor.rgb *= uTint;`);
     };
-    m.customProgramCacheKey = () => 'mrtoon-body';
+    m.customProgramCacheKey = () => 'mr-pbr-body';
+    return m;
+  }
+
+  /* sportswear: knit fabric in the team colour, an elastic hem in the accent colour with a line of stitching above it */
+  function kitMat(main, accent, U, map) {
+    // ready-made garments (bra, briefs) bring a texture: its pattern (lace, seams) shades the team colour and its
+    // see-through holes stay holes; the generated shorts have none and get an elastic hem and stitching instead
+    const m = pbr({ color: 0xffffff, roughness: 0.62, side: THREE.DoubleSide, alphaTest: map ? 0.04 : 0, map: map ? srgb(map) : null }); m.skinning = true;
+    const KU = Object.assign({}, U, { uMain: { value: main }, uAcc: { value: accent } });
+    m.onBeforeCompile = sh => {
+      Object.assign(sh.uniforms, KU);
+      sh.vertexShader = 'attribute vec2 aJig;\nattribute vec2 aEdge;\nuniform vec3 uJig, uJig2;\nvarying vec2 vEdge;\nvarying vec3 vBind;\n' + sh.vertexShader
+        .replace('#include <skinning_vertex>', '#include <skinning_vertex>\n transformed += uJig * aJig.x + uJig2 * aJig.y; vEdge = aEdge; vBind = position;');
+      sh.fragmentShader = 'uniform vec3 uMain, uAcc;\nvarying vec2 vEdge;\nvarying vec3 vBind;\n' + sh.fragmentShader
+        .replace('#include <map_fragment>', map ? `#include <map_fragment>
+          float lum = dot(diffuseColor.rgb, vec3(0.3, 0.59, 0.11));
+          diffuseColor.rgb = uMain * (0.72 + 1.6 * lum);` : `
+          float d = vEdge.x;
+          float hem = 1.0 - smoothstep(0.0085, 0.0105, d);
+          float stitch = 1.0 - smoothstep(0.0003, 0.0008, abs(d - 0.0125));
+          float rib = 0.5 + 0.5 * sin(vBind.x * 1900.0 + sin(vBind.y * 300.0) * 2.0);
+          float mot = 0.5 + 0.5 * sin(vBind.y * 97.0 + vBind.x * 61.0) * sin(vBind.z * 83.0 - vBind.y * 41.0);
+          vec3 c = mix(uMain, uAcc, hem) * (0.94 + 0.06 * rib) * (0.97 + 0.05 * mot);
+          c *= 1.0 - 0.35 * stitch * (1.0 - hem);
+          diffuseColor.rgb = c;`);
+    };
+    m.customProgramCacheKey = () => map ? 'mr-pbr-kit-tex' : 'mr-pbr-kit';
     return m;
   }
 
   /* ---------- dressing one athlete ---------- */
   const ZERO = (() => { const p = mkPose(); POSE_KEYS.forEach(k => p[k] = 0); return p; })();
   function dress(ath) {
-    const o = ath.o, t = T[o.bt ? 'f' : 'm']; if (!t || ath.model) return;
+    const o = ath.o, sx = o.bt ? 'f' : 'm', build = o.build != null ? o.build : (o.number || 0) % 3;
+    const t = T[sx + build] || T[sx + '0'], hr = HR[sx]; if (!t || ath.model) return;
     const root = THREE.SkeletonUtils.clone(t.scene);
     const meshes = {}; root.traverse(m => { if (m.isSkinnedMesh) { meshes[m.name] = m; m.frustumCulled = false; m.castShadow = true; } });
     const body = meshes[t.body.name], bones = {}; body.skeleton.bones.forEach(b => bones[b.name] = b);
     // materials: painted kit on the body, tinted hair, eyes as they are
-    const col = h => new THREE.Color(h);
+    const col = h => lin(h);
     const U = { uKit: { value: col(o.color || 0xd62828) }, uKit2: { value: col(o.color2 || 0x15151a) }, uShoe: { value: col(o.shoe || 0xf2f2f2) },
       uTint: { value: col(o.skin || 0xc68c62).multiply(new THREE.Color(1 / t.skinAvg.r, 1 / t.skinAvg.g, 1 / t.skinAvg.b)).multiplyScalar(0.95) },
       uSkinC: { value: col(o.skin || 0xc68c62).multiplyScalar(0.95) }, uSuit: { value: o.suit ? 1 : 0 }, uPaint: { value: 1 }, uJig: { value: V() }, uJig2: { value: V() }, uFront: { value: t.front }, uKY: { value: t.kitLines.y }, uKX: { value: t.kitLines.x }, uKZ: { value: t.kitLines.z }, uFem: { value: t.fem ? 1 : 0 } };
-    const UH = { uKit: U.uKit, uKit2: U.uKit2, uShoe: U.uShoe, uSuit: U.uSuit, uPaint: { value: 0 }, uJig: { value: V() }, uJig2: { value: V() }, uFront: U.uFront, uKY: U.uKY, uKX: U.uKX, uKZ: U.uKZ, uFem: U.uFem, uSkinC: U.uSkinC,
-      uTint: { value: col(o.hair || 0x1b120c).multiply(new THREE.Color(1 / Math.max(0.05, t.hairAvg.r), 1 / Math.max(0.05, t.hairAvg.g), 1 / Math.max(0.05, t.hairAvg.b))) } };
-    const bm = bodyMat(t.body.material.map, U), hm = bodyMat(t.meshes[Object.keys(meshes).find(k => /Hair|Eyebrows/.test(k))].material.map, UH);
-    const em = World.toon({ map: t.meshes.Eyes.material.map }); em.skinning = true;
-    const styles = HAIR[o.bt ? 'f' : 'm'][(o.hairStyle || 0) % 3];
+    const UH = { uKit: U.uKit, uKit2: U.uKit2, uShoe: U.uShoe, uSuit: U.uSuit, uPaint: { value: 0 }, uJig: { value: V() }, uJig2: { value: V() }, uFront: U.uFront, uKY: U.uKY, uKX: U.uKX, uKZ: U.uKZ, uFem: U.uFem, uSkinC: U.uSkinC };
+    // hair and brows: each style has its own see-through texture, tinted to the athlete's hair colour
+    const hairMat = (map, a, nmap) => { a = a || new THREE.Color(0.3, 0.3, 0.3);
+      const m = bodyMat(map, Object.assign({}, UH, { uTint: { value: col(o.hair || 0x1b120c).multiply(new THREE.Color(1 / Math.max(0.05, a.r), 1 / Math.max(0.05, a.g), 1 / Math.max(0.05, a.b))) } }), false);
+      if (nmap) { m.normalMap = nmap; m.normalScale.set(0.8, 0.8); }
+      m.alphaTest = 0.5; m.side = THREE.DoubleSide; m.roughness = 0.45; return m; };
+    const bm = bodyMat(t.body.material.map, U);
+    const em = pbr({ map: srgb(t.meshes.Eyes.material.map), roughness: 0.08 }); em.skinning = true;
     Object.entries(meshes).forEach(([k, m]) => {
       if (m === body) m.material = bm;
       else if (k === 'Eyes') { m.material = em; m.castShadow = false; }
-      else if (k === 'Eyebrows') { m.material = hm; m.castShadow = false; }
-      else { m.material = hm; m.visible = styles.includes(k); }
+      else if (k === 'Eyebrows') { m.material = hairMat(t.meshes[k].material.map, t.avg[k]); m.castShadow = false; }
+      else if (k === 'KitTop') { m.material = kitMat(U.uKit.value, U.uKit2.value, U, t.meshes[k].material.map); m.visible = !o.suit; }
+      else if (k === 'KitBottom') { m.material = kitMat(U.uKit.value, U.uKit2.value, U, t.meshes[k].material.map); m.visible = !o.suit; }
+      else if (k === 'Shoes') { const a = t.avg[k] || new THREE.Color(0.7, 0.7, 0.7);
+        m.material = bodyMat(t.meshes[k].material.map, Object.assign({}, UH, { uTint: { value: U.uShoe.value.clone().multiply(new THREE.Color(1 / Math.max(0.05, a.r), 1 / Math.max(0.05, a.g), 1 / Math.max(0.05, a.b))).multiplyScalar(0.9) } }), false); }
+      else m.visible = false;
     });
-    // size: the model's legs match the game skeleton's legs (0.87 m), then the skeleton takes the model's proportions
+    // hair: the chosen style, fitted to this body and bound to its skeleton
+    if (hr && hr.names.length) {
+      const f = fitHair(t, hr, hr.names[(o.hairStyle || 0) % hr.names.length]);
+      const inv = t.body.skeleton.boneInverses, sk = new THREE.Skeleton(f.names.map(n => bones[n]), f.names.map(n => inv[t.boneIx[n]].clone()));
+      const hm = new THREE.SkinnedMesh(f.geo, hairMat(f.map, f.avg, f.nmap)); hm.name = 'Hair'; hm.frustumCulled = false; hm.castShadow = true;
+      body.parent.add(hm); hm.bind(sk, body.bindMatrix); meshes.Hair = hm;
+    }
+    // size: each body keeps its real height (metres), within limits; then the skeleton takes the model's proportions
     const J = t.J, L = t.L, R = t.R, fr = t.front;
     const legM = J['calf_' + L].distanceTo(J['thigh_' + L]) + J['foot_' + L].distanceTo(J['calf_' + L]);
-    const k = 0.87 / legM; root.scale.setScalar(k); if (fr < 0) root.rotation.y = Math.PI;
+    // MakeHuman bodies are in metres: keep their real heights (tall jumpers, compact sprinters) within what the events allow
+    const k = THREE.MathUtils.clamp(legM, 0.8, 0.96) / legM; root.scale.setScalar(k); if (fr < 0) root.rotation.y = Math.PI;
     const m2g = p => _v.copy(p).multiplyScalar(k).set(_v.x * fr, _v.y, _v.z * fr);   // model space -> athlete body space
     const P0 = m2g(J.pelvis).clone(), S1 = m2g(J.spine_01).clone(), S3 = m2g(J.spine_03).clone(), HD = m2g(J.Head).clone();
     ath.hipH = P0.y; ath.pelvis.position.set(0, P0.y, 0);
@@ -385,13 +477,15 @@ const AthModels = (() => {
     load() {
       if (!THREE.GLTFLoader || !THREE.SkeletonUtils) { failed = true; return Promise.resolve(false); }
       const L = new THREE.GLTFLoader();
+      if (THREE.DRACOLoader) { const D = new THREE.DRACOLoader(); D.setDecoderPath('https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/libs/draco/gltf/'); L.setDRACOLoader(D); }
       const one = (key, url) => new Promise((res, rej) => L.load(url, g => {
         try {
           g.scene.traverse(o => { if (o.isSkinnedMesh) o.geometry.userData.boneNames = o.skeleton.bones.map(b => b.name); });
-          T[key] = prep(g, key === 'f'); res();
+          if (key.startsWith('hair_')) HR[key[5]] = prepHair(g); else T[key] = prep(g, key[0] === 'f');
+          res();
         } catch (e) { rej(e); }
       }, null, rej));
-      return Promise.all([one('m', 'assets/models/athlete_m.glb?v=1'), one('f', 'assets/models/athlete_f.glb?v=1')])
+      return Promise.all(Object.entries(AthModels.files).map(([k, u]) => one(k, u)))
         .then(() => { ready = true; live.forEach(a => dress(a)); return true; })
         .catch(e => { failed = true; console.warn('athlete models off', e); return false; });
     },
@@ -399,6 +493,7 @@ const AthModels = (() => {
     remove(ath) { live.delete(ath); },
     /* call once per frame before rendering */
     syncAll(dt) { live.forEach(a => { if (a.model && a.g.visible && a.g.parent) sync(a, dt); }); },
-    sync
+    sync,
+    files: Object.fromEntries(['m0', 'm1', 'm2', 'f0', 'f1', 'f2', 'hair_m', 'hair_f'].map(k => [k, 'assets/models/' + (k.startsWith('hair') ? k : 'ath_' + k) + '.glb?v=5']))
   };
 })();

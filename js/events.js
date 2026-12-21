@@ -679,7 +679,7 @@ class LongJumpEv extends RunupEv {
     super(parts, seed, ctx, { key: 'longjump', name: 'LONG JUMP', start: L.start, line: L.board, z: L.z, vmax: 11.0, optAng: 22, angRate: 55, angMax: 70, k: 0.72, base: 0, overrun: 0.35, camSide: -1, actName: 'JUMP (hold, release)', waitX: L.start - 6, waitZ: L.z + 3.5, waitFace: Math.PI / 2 });
     this.marks = [];
   }
-  onRelease(s) { Audio2.whoosh(); }
+  onRelease(s) { Audio2.whoosh(); Audio2.effort && Audio2.effort(s.p.ath, 'jump'); }
   flight(s, dt) {
     const f = s.fl, ath = s.p.ath; if (!f) return;
     f.t += dt;
@@ -733,6 +733,7 @@ class JavelinEv extends RunupEv {
     this.jav.rotation.set(0, 0, s.ph === 'hold' ? 0.3 : 0.12);
   }
   onRelease(s) {
+    Audio2.effort && Audio2.effort(s.p.ath, 'throw');
     const f = s.fl; f.flat = f.ang < 9; if (f.flat && !f.foul) { f.foul = true; f.meas = null; f.flatFoul = true; }
     Audio2.whoosh();
   }
@@ -885,6 +886,8 @@ class LiftEv extends TurnEv {
       if (s.ph === 'stand' && prev === 'catch') World.excite(0.45);
       if (s.ph === 'hold') World.excite(0.6);
     }
+    // effort voice on each phase change (runs on every screen, owner or not)
+    if (s.ph !== s.vph) { const v = { pull: 'strain', catch: 'lift', stand: 'strain', jerk: 'lift' }[s.ph]; if (v && s.vph !== undefined) Audio2.effort && Audio2.effort(ath, v); s.vph = s.ph; }
     // --- animation ---
     const P = POSES; let tgt = P.stand, k = 5;
     switch (s.ph) {

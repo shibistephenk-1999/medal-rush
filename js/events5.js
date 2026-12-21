@@ -361,6 +361,7 @@ class BoxEv {
     const f = p.f, a = p.ath, T = this.t, mine = !this.ctx.isHost() && this.ctx.isLocalHuman(p);
     if (f.rag) { this.starsAt(f, a, dt); return; }
     let st = f.st; const guard = mine ? f.predGuard && f.alive : f.guard;
+    if (f.st !== f.vst) { const v = { jab: 'punch', hay: 'throw', hit: 'hit', ko: 'hit' }[f.st]; if (v && f.vst !== undefined) Audio2.effort && Audio2.effort(a, v); f.vst = f.st; }
     if (mine && f.pred > 0 && (st === 'idle' || st === 'hit')) st = 'jab';
     f.pred = Math.max(0, f.pred - dt);
     let P = a.tp, k = 14, yOff = 0;
