@@ -17,7 +17,7 @@ const AthModels = (() => {
   const _v = V(), _v2 = V(), _q = Q(), _q2 = Q(), _m = new THREE.Matrix4(), _s = V();
 
   /* ---------- template preparation (once per body type) ---------- */
-  function prep(gltf) {
+  function prep(gltf, fem) {
     const scene = gltf.scene; scene.updateMatrixWorld(true);
     scene.traverse(o => { if (o.isMesh) World.share(o.geometry, o.material, o.material.map); });   // every athlete reuses these
     const meshes = {}; scene.traverse(o => { if (o.isSkinnedMesh) meshes[o.name] = o; });
@@ -31,7 +31,7 @@ const AthModels = (() => {
     // model left = the game's +x side when facing +z
     const L = (J.upperarm_l.x * front > 0) ? 'l' : 'r', R = L === 'l' ? 'r' : 'l';
     body.geometry.computeBoundingBox(); const H = body.geometry.boundingBox.max.y;
-    paintMasks(body.geometry, J, L, R, front, H);
+    paintMasks(body.geometry, J, L, R, front, H, fem);
     const hipY = (J.thigh_l.y + J.thigh_r.y) / 2, kneeY = (J.calf_l.y + J.calf_r.y) / 2, ankY = (J.foot_l.y + J.foot_r.y) / 2;
     const shX = Math.abs(J.upperarm_l.x), armpitY = J.upperarm_l.y - 0.09;
     const kitLines = {
@@ -48,7 +48,10 @@ const AthModels = (() => {
     const bandY = J.Head.y + (top - J.Head.y) * 0.66; let bx = 0, zf = -1e9, zb = 1e9;
     for (let i = 0; i < pos.count; i++) { const y = pos.getY(i); if (Math.abs(y - bandY) < 0.012 && Math.abs(pos.getZ(i) - J.Head.z) < 0.15) { bx = Math.max(bx, Math.abs(pos.getX(i))); zf = Math.max(zf, pos.getZ(i) * front); zb = Math.min(zb, pos.getZ(i) * front); } }
     const band = { y: bandY - J.Head.y, z: (zf + zb) / 2 - J.Head.z * front, rx: bx + 0.006, rz: (zf - zb) / 2 + 0.006 };
-    return { scene, meshes, body, J, L, R, front, H, kitLines, band, bib: { y: bibY, f: fz, b: bz }, skinAvg: avgColor(body.material.map, true), hairAvg: avgColor((meshes.Hair_Buzzed || meshes.Hair_Long || body).material.map, false) };
+    // how much of the chest's movement the bib should share (it sits on the chest, between and below the soft tissue)
+    const jg = body.geometry.attributes.aJig; let bibW = 0;
+    for (let i = 0; i < pos.count; i++) { const z = pos.getZ(i) * front; if (z > 0 && Math.abs(pos.getX(i)) < 0.07 && Math.abs(pos.getY(i) - bibY) < 0.05) bibW = Math.max(bibW, jg.getX(i)); }
+    return { scene, meshes, body, J, L, R, front, H, kitLines, band, fem, bibW: bibW * 0.8, bib: { y: bibY, f: fz, b: bz }, skinAvg: avgColor(body.material.map, true), hairAvg: avgColor((meshes.Hair_Buzzed || meshes.Hair_Long || body).material.map, false) };
   }
   /* average colour (linear) of a texture, ignoring the grey underwear when it is skin */
   function avgColor(tex, skinOnly) {
@@ -60,10 +63,22 @@ const AthModels = (() => {
     } catch (e) { return skinOnly ? new THREE.Color(0.55, 0.32, 0.22) : new THREE.Color(0.3, 0.3, 0.3); }
   }
   const dominant = (geo, i, names) => { const si = geo.attributes.skinIndex, sw = geo.attributes.skinWeight; const G4 = ['getX', 'getY', 'getZ', 'getW']; let best = -1, bi = 0; for (let k = 0; k < 4; k++) { const w = sw[G4[k]](i); if (w > best) { best = w; bi = si[G4[k]](i); } } return names[bi]; };
-  /* per vertex: aKit = (singlet, shorts, shoe, suit side: +1 arm / -1 leg), aJig = soft-tissue weight */
-  function paintMasks(geo, J, L, R, front, H) {
+  /* per vertex: aKit = (singlet, shorts, shoe, suit side: +1 arm / -1 leg),
+     aJig = soft-tissue weights (x: rides the chest spring, y: rides the seat spring) */
+  function paintMasks(geo, J, L, R, front, H, fem) {
     const names = geo.userData.boneNames, n = geo.attributes.position.count, P = geo.attributes.position;
-    const kit = new Float32Array(n * 4), jig = new Float32Array(n);
+    const kit = new Float32Array(n * 4), jig = new Float32Array(n * 2);
+    const hipY0 = (J.thigh_l.y + J.thigh_r.y) / 2, armY = J.upperarm_l.y - 0.05, shX0 = Math.abs(J.upperarm_l.x);
+    // the most forward point of each side of the chest, and the rearmost point of each side of the seat
+    const tip = [null, null], seat = [null, null];
+    for (let i = 0; i < n; i++) {
+      const x = P.getX(i), y = P.getY(i), z = P.getZ(i) * front, sd = x > 0 ? 0 : 1, ax = Math.abs(x);
+      if (ax > 0.035 && ax < shX0 * 0.85 && y > J.spine_01.y && y < armY && z > 0 && (!tip[sd] || z > tip[sd].z)) tip[sd] = { x, y, z };
+      if (ax > 0.03 && ax < 0.17 && y > hipY0 - 0.16 && y < hipY0 + 0.08 && z < 0 && (!seat[sd] || z < seat[sd].z)) seat[sd] = { x, y, z };
+    }
+    // falloff around a point: 1 at the point, 0 at radius r (smooth), only on the facing side
+    const blob = (c, x, y, z, r, sx, sy) => { if (!c) return 0; const d = Math.hypot((x - c.x) / sx, (y - c.y) / sy, (z - c.z)) / r; return d >= 1 ? 0 : (1 - d * d) * (1 - d * d); };
+    const chestR = fem ? 0.105 : 0.085, chestK = fem ? 1 : 0.28, seatR = fem ? 0.13 : 0.11, seatK = fem ? 1 : 0.6;
     const hipY = (J.thigh_l.y + J.thigh_r.y) / 2, kneeY = (J.calf_l.y + J.calf_r.y) / 2, ankY = (J.foot_l.y + J.foot_r.y) / 2;
     const waistY = J.spine_01.y + 0.03, shortsBot = kneeY + (hipY - kneeY) * 0.52, neckY = J.neck_01.y - 0.035, shX = Math.abs(J.upperarm_l.x) * 0.72;
     for (let i = 0; i < n; i++) {
@@ -73,23 +88,24 @@ const AthModels = (() => {
       else if ((b === 'pelvis' || (isLeg && y > shortsBot) || (b === 'spine_01' && y < waistY)) && !isArm) kit[o + 1] = 1;
       else if ((/spine/.test(b) || (/clavicle/.test(b) && Math.abs(x) < shX)) && y < neckY - (Math.abs(x) < 0.07 ? 0.04 * (z > 0 ? 1 : 0.3) : 0)) kit[o] = 1;
       if (isArm) kit[o + 3] = 1; else if (isLeg && !kit[o + 1] && !kit[o + 2]) kit[o + 3] = -1;
-      // soft tissue: belly / chest front, seat at the back, a little in the thighs and cheeks
-      let w = 0;
-      if (/spine_0[12]/.test(b) && z > 0) w = Math.min(1, z / 0.11) * 0.9;
-      else if (b === 'spine_03' && z > 0.02) w = Math.min(1, (z - 0.02) / 0.08) * 0.6;
-      else if (b === 'pelvis' && z < -0.03) w = Math.min(1, (-z - 0.03) / 0.08) * 0.8;
-      else if (isLeg && y > kneeY) w = 0.25 * Math.min(1, (y - kneeY) / (hipY - kneeY));
-      else if (b === 'Head' && z > 0.04 && y < J.Head.y + 0.06 && Math.abs(x) > 0.025) w = 0.35;
-      jig[i] = w;
+      // soft tissue: chest (front of the ribcage), seat (back of the hips), with a little belly, thigh and cheek
+      if (isArm || isHand) continue;
+      const sd = x > 0 ? 0 : 1;
+      let wc = z > 0 && /spine|clavicle/.test(b) ? chestK * blob(tip[sd], x, y, z, chestR, 1, 0.9) : 0;
+      if (b === 'Head' && z > 0.04 && y < J.Head.y + 0.06 && Math.abs(x) > 0.025) wc = 0.2;
+      let ws = z < 0.02 && (b === 'pelvis' || isLeg || b === 'spine_01') ? seatK * blob(seat[sd], x, y, z, seatR, 1.1, 1.15) : 0;
+      if (b === 'spine_01' && z > 0.03 && !fem) ws = Math.max(ws, 0.3 * Math.min(1, (z - 0.03) / 0.06));             // belly
+      if (isLeg && y > kneeY && y < hipY) ws = Math.max(ws, 0.22 * Math.min(1, (y - kneeY) / (hipY - kneeY)));    // thighs
+      jig[i * 2] = wc; jig[i * 2 + 1] = ws;
     }
-    geo.setAttribute('aKit', new THREE.BufferAttribute(kit, 4)); geo.setAttribute('aJig', new THREE.BufferAttribute(jig, 1));
+    geo.setAttribute('aKit', new THREE.BufferAttribute(kit, 4)); geo.setAttribute('aJig', new THREE.BufferAttribute(jig, 2));
   }
   /* hair swings more the further it hangs below the crown; beards and brows barely move */
   function jiggleWeights(geo, J, front, name) {
-    const P = geo.attributes.position, n = P.count, jig = new Float32Array(n);
+    const P = geo.attributes.position, n = P.count, jig = new Float32Array(n * 2);
     const top = J.Head.y + 0.2, k = /Long|Buns/.test(name) ? 1.4 : /Beard/.test(name) ? 0.5 : /Eye/.test(name) ? 0 : 0.35;
-    for (let i = 0; i < n; i++) { const y = P.getY(i), z = P.getZ(i) * front; jig[i] = k * Math.min(1, Math.max(0, (top - y) / 0.3)) * (z < 0 ? 1 : 0.6); }
-    geo.setAttribute('aJig', new THREE.BufferAttribute(jig, 1));
+    for (let i = 0; i < n; i++) { const y = P.getY(i), z = P.getZ(i) * front; jig[i * 2] = k * Math.min(1, Math.max(0, (top - y) / 0.3)) * (z < 0 ? 1 : 0.6); }
+    geo.setAttribute('aJig', new THREE.BufferAttribute(jig, 2));
     if (!geo.attributes.aKit) geo.setAttribute('aKit', new THREE.BufferAttribute(new Float32Array(n * 4), 4));
   }
 
@@ -99,8 +115,8 @@ const AthModels = (() => {
     const base = m.onBeforeCompile;
     m.onBeforeCompile = sh => {
       base(sh); Object.assign(sh.uniforms, U);
-      sh.vertexShader = 'attribute vec4 aKit;\nattribute float aJig;\nuniform vec3 uJig;\nvarying vec4 vKit;\nvarying vec3 vBind;\n' + sh.vertexShader
-        .replace('#include <skinning_vertex>', '#include <skinning_vertex>\n transformed += uJig * aJig; vKit = aKit; vBind = position;');
+      sh.vertexShader = 'attribute vec4 aKit;\nattribute vec2 aJig;\nuniform vec3 uJig, uJig2;\nvarying vec4 vKit;\nvarying vec3 vBind;\n' + sh.vertexShader
+        .replace('#include <skinning_vertex>', '#include <skinning_vertex>\n transformed += uJig * aJig.x + uJig2 * aJig.y; vKit = aKit; vBind = position;');
       sh.fragmentShader = 'uniform vec3 uKit, uKit2, uShoe, uTint; uniform float uSuit, uPaint, uFront; uniform vec4 uKY, uKX;\nvarying vec4 vKit;\nvarying vec3 vBind;\n' + sh.fragmentShader
         .replace('#include <map_fragment>', `#include <map_fragment>
           if (uPaint > 0.5) {
@@ -139,8 +155,8 @@ const AthModels = (() => {
     const col = h => new THREE.Color(h);
     const U = { uKit: { value: col(o.color || 0xd62828) }, uKit2: { value: col(o.color2 || 0x15151a) }, uShoe: { value: col(o.shoe || 0xf2f2f2) },
       uTint: { value: col(o.skin || 0xc68c62).multiply(new THREE.Color(1 / t.skinAvg.r, 1 / t.skinAvg.g, 1 / t.skinAvg.b)).multiplyScalar(0.95) },
-      uSuit: { value: o.suit ? 1 : 0 }, uPaint: { value: 1 }, uJig: { value: V() }, uFront: { value: t.front }, uKY: { value: t.kitLines.y }, uKX: { value: t.kitLines.x } };
-    const UH = { uKit: U.uKit, uKit2: U.uKit2, uShoe: U.uShoe, uSuit: U.uSuit, uPaint: { value: 0 }, uJig: { value: V() }, uFront: U.uFront, uKY: U.uKY, uKX: U.uKX,
+      uSuit: { value: o.suit ? 1 : 0 }, uPaint: { value: 1 }, uJig: { value: V() }, uJig2: { value: V() }, uFront: { value: t.front }, uKY: { value: t.kitLines.y }, uKX: { value: t.kitLines.x } };
+    const UH = { uKit: U.uKit, uKit2: U.uKit2, uShoe: U.uShoe, uSuit: U.uSuit, uPaint: { value: 0 }, uJig: { value: V() }, uJig2: { value: V() }, uFront: U.uFront, uKY: U.uKY, uKX: U.uKX,
       uTint: { value: col(o.hair || 0x1b120c).multiply(new THREE.Color(1 / Math.max(0.05, t.hairAvg.r), 1 / Math.max(0.05, t.hairAvg.g), 1 / Math.max(0.05, t.hairAvg.b))) } };
     const bm = bodyMat(t.body.material.map, U), hm = bodyMat(t.meshes[Object.keys(meshes).find(k => /Hair|Eyebrows/.test(k))].material.map, UH);
     const em = World.toon({ map: t.meshes.Eyes.material.map }); em.skinning = true;
@@ -205,9 +221,9 @@ const AthModels = (() => {
     const Mq = ath.body.getWorldQuaternion(Q()).invert().multiply(body.getWorldQuaternion(Q()));   // mesh rotation inside the body group
     const base = [ath.aL.wr.children.length, ath.aR.wr.children.length];
     const limb = k => ({ k, q: Q(), v: V(), on: false });
-    ath.model = { root, meshes, body, U, UH, ord, Aq, Kinv, Mq, RQ, pelvisBone: bones.pelvis, headBone: bones.Head, k, base,
+    ath.model = { root, meshes, body, U, UH, ord, Aq, Kinv, Mq, RQ, pelvisBone: bones.pelvis, headBone: bones.Head, k, base, fem: !!t.fem,
       limbs: [[limb('Le'), limb('Lw')], [limb('Re'), limb('Rw')]],
-      spr: { p: null, v: V(), x: V(), xv: V(), hp: null, hv: V(), hx: V(), hxv: V(), lag: Q(), la: 0, lv: 0 } };
+      spr: { seat: tissue(), chest: tissue(), hair: tissue(), lag: Q(), la: 0, lv: 0 }, bibBase: ath.bibs ? ath.bibs.map(b => b.position.clone()) : [], bibW: t.bibW };
     ath.setPose(keep);
     finger(bones, L, R);
     sync(ath, 0);
@@ -275,31 +291,61 @@ const AthModels = (() => {
     }
     S.q.normalize(); tgt.slerp(S.q, 0.55);   // keep part of the lag: a whip, not a floppy arm
   }
-  const _hb = V(), _a = V(), _hv = V(), _ha = V();
+  /* soft tissue: each region is a mass on a damped spring, pushed by the acceleration of a point on the body it hangs
+     from. Running bounces the body at about twice the stride rate (4-5 Hz at full speed), close to the natural rate of
+     the tissue, so it bobs and lags like the real thing; stops, landings and hits set it wobbling and it settles. */
+  const tissue = () => ({ p: null, v: V(), a: V(), x: V(), xv: V() });
+  const _acc = V(), _vel = V();
+  function tissueStep(T, p, dt, K, C, gain, max) {
+    if (!T.p) { T.p = p.clone(); return; }
+    _vel.copy(p).sub(T.p).divideScalar(dt);
+    _acc.copy(_vel).sub(T.v).divideScalar(dt).clampLength(0, 90); T.a.lerp(_acc, 0.6);   // smooth out frame-time jitter
+    T.v.copy(_vel); T.p.copy(p);
+    const n = Math.ceil(dt * 240), h = dt / n;
+    for (let i = 0; i < n; i++) {
+      T.xv.addScaledVector(T.a, -gain * h).addScaledVector(T.x, -K * h).addScaledVector(T.xv, -C * h);
+      T.x.addScaledVector(T.xv, h);
+      if (T.x.length() > max) { T.x.setLength(max); T.xv.multiplyScalar(0.5); }
+    }
+  }
+  function tissueReset(T, p) { T.p = p.clone(); T.v.set(0, 0, 0); T.a.set(0, 0, 0); T.x.set(0, 0, 0); T.xv.set(0, 0, 0); }
+  const _bp = V(), _wp = V(), _wq = Q();
+  // a point given in the space of a rig joint (body-space rotation q, body-space origin o) -> world
+  function toWorld(ath, o, q, lx, ly, lz, out) {
+    const b = ath.body;
+    return out.set(lx, ly, lz).applyQuaternion(q).add(o).multiplyScalar(b.scale.x).applyQuaternion(b.quaternion).add(b.position).applyMatrix4(ath.g.matrixWorld);
+  }
+  const _oP = V(), _oS = V(), _oC = V(), _pS = V(), _pC = V(), _pH = V(), _off = V();
   function springs(ath, M, dt) {
     const S = M.spr; dt = Math.min(dt, 1 / 30);
     ath.g.updateWorldMatrix(true, false); ath.g.matrixWorld.decompose(_gp, _gq, _gs); _gq.multiply(ath.body.quaternion);
-    const sc = _gs.x * ath.body.scale.x;
-    // pelvis and head positions in the world, from the body-space chain
-    const RQ = M.RQ, b = ath.body;
-    const p = _v.copy(ath.pelvis.position).multiplyScalar(b.scale.x).applyQuaternion(b.quaternion).add(b.position).applyMatrix4(ath.g.matrixWorld);
-    _hb.copy(ath.headG.position).applyQuaternion(ath.chest.quaternion).add(ath.chest.position).applyQuaternion(ath.spine.quaternion).add(ath.spine.position).applyQuaternion(RQ.P).add(ath.pelvis.position);
-    const h = _v2.copy(_hb).multiplyScalar(b.scale.x).applyQuaternion(b.quaternion).add(b.position).applyMatrix4(ath.g.matrixWorld);
-    if (!S.p) { S.p = p.clone(); S.hp = h.clone(); }
-    const v = _s.copy(p).sub(S.p).divideScalar(dt);
-    if (v.lengthSq() > 625) { S.x.set(0, 0, 0); S.xv.set(0, 0, 0); S.hx.set(0, 0, 0); S.hxv.set(0, 0, 0); S.v.set(0, 0, 0); S.hv.set(0, 0, 0); S.p.copy(p); S.hp.copy(h); return; }
-    // body: a damped spring pushed the opposite way to the pelvis's acceleration
-    const a = _a.copy(v).sub(S.v).divideScalar(dt).clampLength(0, 60); S.v.copy(v); S.p.copy(p);
-    S.xv.addScaledVector(a, -dt * 0.55).addScaledVector(S.x, -dt * 160).multiplyScalar(Math.exp(-dt * 9)); S.x.addScaledVector(S.xv, dt).clampLength(0, 0.035);
-    // hair hangs off the head: softer and floppier
-    _hv.copy(h).sub(S.hp).divideScalar(dt); _ha.copy(_hv).sub(S.hv).divideScalar(dt).clampLength(0, 80); S.hv.copy(_hv); S.hp.copy(h);
-    S.hxv.addScaledVector(_ha, -dt * 0.9).addScaledVector(S.hx, -dt * 70).multiplyScalar(Math.exp(-dt * 5)); S.hx.addScaledVector(S.hxv, dt).clampLength(0, 0.07);
+    const sc = _gs.x * ath.body.scale.x, RQ = M.RQ;
+    // joint origins in body space: pelvis -> spine -> chest
+    _oP.copy(ath.pelvis.position);
+    _oS.copy(ath.spine.position).applyQuaternion(RQ.P).add(_oP);
+    _oC.copy(ath.chest.position).applyQuaternion(RQ.S).add(_oS);
+    // the points the tissue hangs from: behind the hips, in front of the chest, the crown of the head
+    toWorld(ath, _oP, RQ.P, 0, -0.04, -0.11, _pS);
+    toWorld(ath, _oC, RQ.Ch, 0, -0.06, 0.12, _pC);
+    toWorld(ath, _oC, RQ.Ch, ath.headG.position.x, ath.headG.position.y + 0.1, ath.headG.position.z, _pH);
+    if (S.seat.p && _pS.distanceToSquared(S.seat.p) > (25 * dt) * (25 * dt)) { tissueReset(S.seat, _pS); tissueReset(S.chest, _pC); tissueReset(S.hair, _pH); }   // teleported
+    const fem = M.fem;
+    tissueStep(S.seat, _pS, dt, 850, fem ? 13 : 19, fem ? 0.7 : 0.5, fem ? 0.03 : 0.016);
+    tissueStep(S.chest, _pC, dt, fem ? 600 : 1100, fem ? 10 : 20, fem ? 0.8 : 0.55, fem ? 0.042 : 0.012);
+    tissueStep(S.hair, _pH, dt, 70, 5, 0.9, 0.07);
     // world offsets -> the mesh's own space (undo its rotation and scale)
     _q2.copy(_gq).multiply(M.Mq).invert(); const ms = sc * M.k;
-    M.U.uJig.value.copy(S.x).applyQuaternion(_q2).divideScalar(ms);
-    M.UH.uJig.value.copy(S.hx).applyQuaternion(_q2).divideScalar(ms);
+    M.U.uJig.value.copy(S.chest.x).applyQuaternion(_q2).divideScalar(ms);
+    M.U.uJig2.value.copy(S.seat.x).applyQuaternion(_q2).divideScalar(ms);
+    M.UH.uJig.value.copy(S.hair.x).applyQuaternion(_q2).divideScalar(ms);
+    // the bib rides on the chest: give it the share of the movement the chest under it has
+    if (M.bibW > 0.01 && ath.bibs) {
+      _wq.copy(_gq).multiply(RQ.Ch).invert();
+      _off.copy(S.chest.x).applyQuaternion(_wq).divideScalar(sc).multiplyScalar(M.bibW);
+      ath.bibs[0].position.copy(M.bibBase[0]).add(_off);
+    }
     // the head lags a touch behind sudden moves: speeding up tips it back, landing nods it down
-    const fwd = _v.set(0, 0, 1).applyQuaternion(_gq);
+    const a = S.seat.a, fwd = _v.set(0, 0, 1).applyQuaternion(_gq);
     const tgt = THREE.MathUtils.clamp(-a.dot(fwd) * 0.004 + a.y * 0.002, -0.14, 0.14);
     S.lv += ((tgt - S.la) * 140 - S.lv * 16) * dt; S.la += S.lv * dt;
     S.lag.setFromAxisAngle(_v.set(1, 0, 0), THREE.MathUtils.clamp(S.la, -0.18, 0.18));
@@ -313,7 +359,7 @@ const AthModels = (() => {
       const one = (key, url) => new Promise((res, rej) => L.load(url, g => {
         try {
           g.scene.traverse(o => { if (o.isSkinnedMesh) o.geometry.userData.boneNames = o.skeleton.bones.map(b => b.name); });
-          T[key] = prep(g); res();
+          T[key] = prep(g, key === 'f'); res();
         } catch (e) { rej(e); }
       }, null, rej));
       return Promise.all([one('m', 'assets/models/athlete_m.glb?v=1'), one('f', 'assets/models/athlete_f.glb?v=1')])
