@@ -73,9 +73,12 @@ const ctx = {
   },
   keyName(p, kind) { const k = KEYSETS[p.ks || 0]; return `<kbd>${kind === 'tap' ? k.lt : k.la}</kbd>`; },
   keysHint(p, act) { const k = KEYSETS[p.ks || 0]; return `TAP <kbd>${k.lt}</kbd>${(p.ks || 0) === 0 ? ' / <kbd>Space</kbd>' : ''}${act ? ` &nbsp; ${act} <kbd>${k.la}</kbd>` : ''}`; },
+  /* host only: disqualify a player from this event (cheating). Everyone is told, and the results leave them out */
+  dq(pid, why) { if (Net.host && G.sess && !(G.evDQ && G.evDQ[pid])) ctx.send({ t: 'dq', pid, why }); },
   setSkippable(b) { $('skipBtn').classList.toggle('hidden', !b); if (!b) G.timeScale = 1; },
   finish(rows, order) {
     if (!Net.host || G.finished) return; G.finished = true;
+    rows.forEach(r => { if (G.evDQ && G.evDQ[r.pid]) { r.val = null; r.note = 'DQ'; } });
     const valid = rows.filter(r => r.val != null).sort((a, b) => order === 'asc' ? a.val - b.val : (b.val - a.val) || ((b.tie || 0) - (a.tie || 0)));
     const bad = rows.filter(r => r.val == null);
     valid.forEach((r, i) => { r.rank = i + 1; r.pts = POINTS[i] || 0; }); bad.forEach(r => { r.rank = null; r.pts = 0; });
@@ -102,7 +105,7 @@ function makeSpecs(humans, cpuN) {
 
 /* ---------------- session flow (host decides, everyone follows) ---------------- */
 function hostStartSession(program) {
-  const humans = Net.online ? G.lobby.players.map(p => ({ name: p.name, color: p.color, owner: p.id, ks: 0 })) : G.locals.map((l, i) => ({ name: l.name, color: l.color, owner: Net.myId, ks: i }));
+  const humans = Net.online ? G.lobby.players.filter(p => AC.status(p.id) === 'ok').map(p => ({ name: p.name, color: p.color, owner: p.id, ks: 0 })) : G.locals.map((l, i) => ({ name: l.name, color: l.color, owner: Net.myId, ks: i }));
   const cpuN = Net.online ? +$('cpuN2').value : G.cpuN;
   const specs = makeSpecs(humans, Math.max(0, Math.min(cpuN, 8 - humans.length)));
   Net.send({ t: 'sess', id: Math.random().toString(36).slice(2, 8), parts: specs, program });
@@ -132,12 +135,14 @@ function onEv(m) {
   if (!G.sess) return;
   keepCrit('ev', m); if (G.crit) G.crit.res = null; G.stage = 'ev';
   endEvent(); G.finished = false;
-  G.sess.idx = m.i; const key = G.sess.program[m.i];
+  G.sess.idx = m.i; const key = G.sess.program[m.i]; G.evDQ = {};
+  $('dqBtn').classList.toggle('hidden', !(Net.host && Net.online));
   G.parts = G.sess.parts.map(s => Object.assign({}, s, { ath: G.athletes.get(s.id) }));
   G.athletes.forEach(a => { a.g.visible = false; a.g.position.y = 0; a.g.rotation.set(0, 0, 0); a.setPose(POSES.stand); a.spine.rotation.z = 0; removeMedal(a); });
   G.parts.forEach(p => p.ath.g.visible = true);
   show('hud'); HUD.clear(); World.conf.stop();
   G.ev = EVENTS[key].make(G.parts, m.seed, ctx);
+  if (Net.host && Net.online) G.parts.filter(p => !p.cpu && AC.banned(p.owner)).forEach(p => ctx.dq(p.id, 'anticheat'));
   World.warm();
   const n = G.sess.program.length; HUD.title(EVENTS[key].name.toUpperCase() + (n > 1 ? `  ·  EVENT ${m.i + 1}/${n}` : ''));
   World.excite(0.4);
@@ -149,7 +154,7 @@ function onRes(m) {
   if (!G.sess || !G.ev || G.stage !== 'ev') return;
   keepCrit('res', m); G.stage = 'res';
   const key = m.ev, E = EVENTS[key];
-  const photo = G.ev.photoInfo ? G.ev.photoInfo() : null;
+  const photo = G.ev.photoInfo ? G.ev.photoInfo() : null; $('photoCap').dataset.on = photo ? '1' : '';
   G.sess.results.push(m);
   m.rows.forEach(r => { G.sess.pts[r.pid] = (G.sess.pts[r.pid] || 0) + (r.pts || 0); const md = G.sess.medals[r.pid] || (G.sess.medals[r.pid] = [0, 0, 0]); if (r.rank && r.rank <= 3) md[r.rank - 1]++; });
   const evParts = G.ev.parts || [];
@@ -165,7 +170,20 @@ function onRes(m) {
     if (list[0].v === r.val && list[0].n === s.name) tags[r.pid] = 'RECORD!'; else if (prevBest == null || (E.order === 'asc' ? r.val < prevBest : r.val > prevBest)) tags[r.pid] = 'PB';
   });
   lb[key] = list.slice(0, 10); store.set('mr_lb_v1', lb);
-  // table
+  const fmtV = renderRes(m, tags);
+  $('resNext').classList.toggle('hidden', !Net.host); $('resWait').textContent = Net.host ? '' : 'Waiting for the host…';
+  $('resDQ').classList.toggle('hidden', !(Net.host && Net.online));
+  // a disqualification during the replay changes the results: the podium and TV use the latest
+  const cur = () => G.sess.results[G.sess.results.length - 1] || m;
+  const tv = () => tvResults(cur(), E, key, evParts, tags, fmtV);
+  const go = () => { if (G.ev) { G.ev.dispose(); G.ev = null; } HUD.clear(); show('results'); tv(); ceremony(cur().rows.filter(r => r.rank && r.rank <= 3).map(r => r.pid)); };
+  const ev = G.ev;
+  setTimeout(() => { if (G.ev !== ev) return; if (G.ev.replay && G.ev.replay(go)) return; go(); }, 600);
+}
+/* the results table, standings and stadium screen for one event's results */
+function renderRes(m, tags) {
+  const key = m.ev, E = EVENTS[key], spec = id => G.sess.parts.find(p => p.id === id) || { name: '?', color: 0x888888 };
+  const photo = $('photoCap').dataset.on === '1';
   $('resTitle').textContent = E.name + ' - Results';
   $('photo').classList.toggle('hidden', !photo); $('photoCap').textContent = photo ? 'Photo finish at the line' : '';
   const extra = key === 'sprint' || key === 'hurdles' ? 'Reaction' : key === 'lifting' ? 'Misses' : key === 'boxing' ? 'How it ended' : 'Attempts';
@@ -175,7 +193,7 @@ function onRes(m) {
     const s = spec(r.pid);
     const md = r.rank && r.rank <= 3 ? `<span class="md m${r.rank}">${r.rank}</span>` : (r.rank || '-');
     const ex = r.react != null ? r.react.toFixed(3) + ' s' : (r.att || '');
-    return `<tr><td>${md}</td><td><span class="dot" style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${hex(s.color)}"></span> ${esc(s.name)}${s.cpu ? ' <span class="muted">CPU</span>' : ''}${tags[r.pid] ? `<span class="pb">${tags[r.pid]}</span>` : ''}</td><td>${ex}</td><td class="v">${r.val != null ? fmtV(r) : r.note || '-'}</td><td class="v">${r.pts || 0}</td></tr>`;
+    return `<tr${r.note === 'DQ' ? ' class="dq"' : ''}><td>${md}</td><td><span class="dot" style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${hex(s.color)}"></span> ${esc(s.name)}${s.cpu ? ' <span class="muted">CPU</span>' : ''}${tags[r.pid] ? `<span class="pb">${tags[r.pid]}</span>` : ''}</td><td>${ex}</td><td class="v">${r.val != null ? fmtV(r) : r.note || '-'}</td><td class="v">${r.pts || 0}</td></tr>`;
   }).join('');
   if (G.sess.program.length > 1) {
     const st = standings();
@@ -183,13 +201,62 @@ function onRes(m) {
   } else $('standBox').innerHTML = '';
   const last = G.sess.idx >= G.sess.program.length - 1;
   $('resNext').textContent = last ? (G.sess.program.length > 1 ? 'Final ceremony ▶' : 'Back to menu ▶') : 'Next event ▶';
-  $('resNext').classList.toggle('hidden', !Net.host); $('resWait').textContent = Net.host ? '' : 'Waiting for the host…';
   World.drawScreen(E.name.toUpperCase(), m.rows.slice(0, 8).map(r => [(r.rank || '-') + '. ' + spec(r.pid).name, r.val != null ? E.fmt(r.val) : r.note, r.rank === 1 ? '#ffd34d' : '#fff']), 'Results');
-  const tv = () => tvResults(m, E, key, evParts, tags, fmtV);
-  const go = () => { if (G.ev) { G.ev.dispose(); G.ev = null; } HUD.clear(); show('results'); tv(); ceremony(m.rows.filter(r => r.rank && r.rank <= 3).map(r => r.pid)); };
-  const ev = G.ev;
-  setTimeout(() => { if (G.ev !== ev) return; if (G.ev.replay && G.ev.replay(go)) return; go(); }, 600);
+  return fmtV;
 }
+
+/* ---------------- disqualifications ---------------- */
+function onDQ(m) {
+  if (!G.sess) return;
+  G.evDQ = G.evDQ || {}; if (G.evDQ[m.pid]) return; G.evDQ[m.pid] = m.why || 'host';
+  const s = G.sess.parts.find(p => p.id === m.pid); if (!s) return;
+  const why = { speed: 'impossible speed', time: 'impossible finish time', clock: 'game running too fast', host: 'called by the host', result: 'impossible result', anticheat: 'failed the anti-cheat check' }[m.why] || m.why;
+  toast(`🚩 ${s.name} is disqualified (${why})`);
+  if (G.stage === 'ev') {
+    if (G.ev && G.ev.onDQ) G.ev.onDQ(m.pid);
+    TV.pop('DISQUALIFIED', 'red', 2200); HUD.big('', esc(s.name) + ' is disqualified: ' + esc(why), 2600); Audio2.ooh();
+  } else if (G.stage === 'res' && Net.host) resFix(m.pid);
+}
+/* after the results are out: take the player's result away, re-rank, re-score, and tell everyone */
+function resFix(pid) {
+  const last = G.sess.results[G.sess.results.length - 1]; if (!last) return;
+  const rows = last.rows.map(r => Object.assign({}, r));
+  const t = rows.find(r => r.pid === pid); if (!t || t.note === 'DQ') return;
+  t.val = null; t.note = 'DQ';
+  const valid = rows.filter(r => r.val != null), bad = rows.filter(r => r.val == null);
+  valid.forEach((r, i) => { r.rank = i + 1; r.pts = POINTS[i] || 0; }); bad.forEach(r => { r.rank = null; r.pts = 0; });
+  ctx.send({ t: 'resfix', i: G.sess.idx, rows: valid.concat(bad) });
+}
+function onResFix(m) {
+  if (!G.sess || G.stage !== 'res' || m.i !== G.sess.idx) return;
+  const old = G.sess.results[G.sess.results.length - 1]; if (!old || old.fixedTo === JSON.stringify(m.rows)) return;
+  const bump = (rows, sg) => rows.forEach(r => { G.sess.pts[r.pid] = (G.sess.pts[r.pid] || 0) + sg * (r.pts || 0); const md = G.sess.medals[r.pid] || (G.sess.medals[r.pid] = [0, 0, 0]); if (r.rank && r.rank <= 3) md[r.rank - 1] += sg; });
+  bump(old.rows, -1);
+  const nm = Object.assign({}, old, { rows: m.rows, fixedTo: JSON.stringify(m.rows) });
+  bump(nm.rows, 1); G.sess.results[G.sess.results.length - 1] = nm; keepCrit('res', nm);
+  // a disqualified mark doesn't stay on this device's leaderboard
+  m.rows.forEach(r => { if (r.note !== 'DQ') return; const s = G.sess.parts.find(p => p.id === r.pid), o = old.rows.find(q => q.pid === r.pid);
+    if (!s || s.owner !== Net.myId || !o || o.val == null) return; const lb = store.get('mr_lb_v1', {}); if (lb[nm.ev]) { lb[nm.ev] = lb[nm.ev].filter(e => !(e.n === s.name && e.v === o.val)); store.set('mr_lb_v1', lb); } });
+  const fmtV = renderRes(nm, {});
+  if (G.screen === 'results') {
+    tvResults(nm, EVENTS[nm.ev], nm.ev, [], {}, fmtV);
+    const top = nm.rows.filter(r => r.rank && r.rank <= 3).map(r => r.pid), was = old.rows.filter(r => r.rank && r.rank <= 3).map(r => r.pid);
+    if (top.join() !== was.join()) ceremony(top);
+  }
+}
+/* the host's picker: everyone human in this event who still has a result */
+function openDQ() {
+  if (!Net.host || !G.sess) return;
+  const inRes = G.stage === 'res', last = G.sess.results[G.sess.results.length - 1];
+  const list = G.sess.parts.filter(p => !p.cpu && !(G.evDQ && G.evDQ[p.id]) && (!inRes || (last && last.rows.some(r => r.pid === p.id && r.note !== 'DQ'))));
+  $('dqList').innerHTML = list.length ? list.map(p => `<button class="ghost" data-pid="${esc(p.id)}"><span class="dot" style="background:${hex(p.color)}"></span>${esc(p.name)}</button>`).join('') : '<div class="muted">Nobody to disqualify.</div>';
+  $('dqList').querySelectorAll('button').forEach(b => b.onclick = () => {
+    const s = G.sess.parts.find(p => p.id === b.dataset.pid); closeDQ();
+    if (s && confirm(`Disqualify ${s.name} from this event? They lose their result and points for it.`)) ctx.dq(s.id, 'host');
+  });
+  $('dqOv').classList.remove('hidden');
+}
+function closeDQ() { $('dqOv').classList.add('hidden'); }
 function tvResults(m, E, key, evParts, tags, fmtV) {
   clearInterval(G.tvCycle);
   const spec = id => G.sess.parts.find(p => p.id === id) || { name: '?' };
@@ -285,8 +352,8 @@ Net.onMsg = m => {
     case 'res': if (fromHost(m)) onRes(m); return;
     case 'final': if (fromHost(m)) onFinal(); return;
     case 'menu': if (fromHost(m)) backToMenu(); return;
-    case 'hello': if (Net.host && Net.online) lobbyHello(m); return;
-    case 'ping': if (Net.host && Net.online) { G.lobby.seen.set(m.f, performance.now()); if (!G.lobby.players.find(p => p.id === m.f) && m.name) lobbyHello(m); } return;
+    case 'hello': if (Net.host && Net.online) { lobbyHello(m); AC.onReport(m.f, m.ac); } return;
+    case 'ping': if (Net.host && Net.online) { AC.onReport(m.f, m.ac); G.lobby.seen.set(m.f, performance.now()); if (!G.lobby.players.find(p => p.id === m.f) && m.name) lobbyHello(m); } return;
     case 'lobby': if (!Net.host) lobbyUpdate(m); return;
     case 'sync?': if (Net.host && Net.online) { const c = G.crit || {}; Net.send({ t: 'sync', to: m.f, stage: G.sess ? G.stage : 'menu', sess: G.sess ? c.sess : null, ev: c.ev || null, res: c.res || null }, { local: false }); } return;
     case 'sync': if (!Net.host && m.to === Net.myId && fromHost(m)) onSync(m); return;
@@ -294,6 +361,8 @@ Net.onMsg = m => {
     case 'hostgone': if (!Net.host) { leaveOnline('The host closed the room.'); } return;
   }
   if (m.ei != null && G.sess && m.ei !== evTag()) return;
+  if (m.t === 'dq') { if (fromHost(m)) onDQ(m); return; }
+  if (m.t === 'resfix') { if (fromHost(m)) onResFix(m); return; }
   if (G.ev && (m.t === 'go' || m.t === 'restart' || m.t === 'turn' || m.t === 'rel' || m.t === 'att' || m.t === 'done' || m.t === 'fs' || m.t === 'ex')) {
     if (['go', 'restart', 'turn'].includes(m.t) && !fromHost(m)) return;
     G.ev.msg(m);
@@ -305,6 +374,7 @@ function fromHost(m) { return !Net.online || m.f === Net.myId && Net.host || m.f
 function myName() { return (G.locals[0] && G.locals[0].name) || 'Player'; }
 function myColor() { return (G.locals[0] && G.locals[0].color) || COLORS[0]; }
 async function hostOnline() {
+  AC.reset();
   $('netErr').textContent = 'Opening a room…';
   try { await Net.hostRoom(); } catch (e) { $('netErr').textContent = e.message; Net.leave(); return; }
   G.lobby = { players: [{ id: Net.myId, name: myName(), color: myColor() }], seen: new Map(), hostId: Net.myId, iv: 0 };
@@ -320,7 +390,7 @@ async function hostOnline() {
   history.replaceState(null, '', '?room=' + Net.code);
   show('lobby'); renderLobby(); pushLobby();
 }
-function pushLobby() { if (Net.host && Net.online) Net.send({ t: 'lobby', players: G.lobby.players, code: Net.code, pick: G.pick, cust: G.pick === 'custom' ? G.custom : null, cpu: +$('cpuN2').value, busy: !!G.sess, sk: syncKey(), cur: G.stage === 'ev' && G.ev && G.ev.lastMsg ? G.ev.lastMsg : null }, { local: false }); if (G.screen === 'lobby') renderLobby(); }
+function pushLobby() { if (Net.host && Net.online) Net.send({ t: 'lobby', players: G.lobby.players.map(p => Object.assign({}, p, { ac: AC.status(p.id), acw: AC.why(p.id) })), code: Net.code, pick: G.pick, cust: G.pick === 'custom' ? G.custom : null, cpu: +$('cpuN2').value, busy: !!G.sess, sk: syncKey(), cur: G.stage === 'ev' && G.ev && G.ev.lastMsg ? G.ev.lastMsg : null }, { local: false }); if (G.screen === 'lobby') renderLobby(); }
 function lobbyHello(m) {
   G.lobby.seen.set(m.f, performance.now());
   if (!G.lobby.players.find(p => p.id === m.f)) {
@@ -338,11 +408,11 @@ async function joinOnline(code) {
   const t0 = performance.now();
   G.lobby.iv = Net.every(() => {
     if (!G.joined && !G.wasJoined) {
-      Net.send({ t: 'hello', name: myName(), color: myColor() }, { local: false });
+      Net.send({ t: 'hello', name: myName(), color: myColor(), ac: AC.report() }, { local: false });
       if (performance.now() - t0 > 20000) { leaveOnline('Room ' + code + ' was not found. Check the code, or ask your friend to create a new room.'); }
     } else {
       // ping doubles as a re-join if the host dropped us
-      Net.send({ t: 'ping', name: myName(), color: myColor() }, { local: false });
+      Net.send({ t: 'ping', name: myName(), color: myColor(), ac: AC.report() }, { local: false });
       const quiet = performance.now() - G.lastHost;
       if (quiet > 6000) { Net.wake(); netBanner('Reconnecting to the host…'); }
       if (quiet > 120000) leaveOnline('Lost the connection to the host.');
@@ -376,7 +446,12 @@ function renderLobby() {
   $('lobCode').textContent = Net.code;
   $('lobLink').value = location.origin + location.pathname + '?room=' + Net.code;
   $('lobNet').textContent = Net.brokersUp ? `Relay connected (${Net.brokersUp}/3 servers) - friends on any network can join.` : 'Connecting to the relay…';
-  $('lobList').innerHTML = G.lobby.players.map(p => `<div class="lp"><span class="dot" style="background:${hex(p.color)}"></span>${esc(p.name)}${p.id === (G.lobby.hostId) ? ' <span class="muted">(host)</span>' : ''}${p.id === Net.myId ? ' <span class="muted">(you)</span>' : ''}</div>`).join('') || '<div class="muted">Connecting…</div>';
+  const acOf = p => Net.host ? AC.status(p.id) : (p.ac || 'checking'), whyOf = p => Net.host ? AC.why(p.id) : p.acw;
+  const badge = p => p.id === G.lobby.hostId ? '' : acOf(p) === 'ok' ? ' <span class="ac ok" title="Passed the anti-cheat check">✅ checked</span>' : acOf(p) === 'fail' ? ` <span class="ac bad" title="${esc(AC.WHY[whyOf(p)] || '')}">⛔ blocked</span>` : ' <span class="ac wait">⏳ anti-cheat check…</span>';
+  $('lobList').innerHTML = G.lobby.players.map(p => `<div class="lp"><span class="dot" style="background:${hex(p.color)}"></span>${esc(p.name)}${p.id === (G.lobby.hostId) ? ' <span class="muted">(host)</span>' : ''}${p.id === Net.myId ? ' <span class="muted">(you)</span>' : ''}${badge(p)}</div>`).join('') || '<div class="muted">Connecting…</div>';
+  const me = G.lobby.players.find(p => p.id === Net.myId);
+  $('lobAC').classList.toggle('hidden', !(me && !Net.host && acOf(me) === 'fail'));
+  if (me && !Net.host && acOf(me) === 'fail') $('lobAC').textContent = `⛔ You failed the anti-cheat check: ${AC.WHY[whyOf(me)] || 'unknown'}. You can watch, but you can't play. Turn off anything that changes the game, then reload the page.`;
   $('lobHost').classList.toggle('hidden', !Net.host); $('lobCpu').classList.toggle('hidden', !Net.host); document.querySelector('.room').classList.toggle('solo', !Net.host); $('lobStart').classList.toggle('hidden', !Net.host);
   $('lobWait').classList.toggle('hidden', Net.host);
   if (!Net.host) $('lobWait').textContent = G.lobby.busy ? 'A game is in progress - you will join the next one.' : `Waiting for the host to start… (${G.lobby.pick === 'custom' ? 'Custom: ' + (G.lobby.cust || []).filter(k => EVENTS[k]).map(k => EVENTS[k].name).join(', ') : G.lobby.pick ? (PROGRAMS[G.lobby.pick] ? PROGRAMS[G.lobby.pick].name : (EVENTS[G.lobby.pick] || {}).name || '') : ''})`;
@@ -527,8 +602,16 @@ $('quitBtn').onclick = () => {
 $('botBtn').onclick = () => { G.skipBots = !G.skipBots; store.set('mr_skipbots', G.skipBots); renderMenu(); };
 $('copyBtn').onclick = () => { const v = $('lobLink').value; (navigator.clipboard ? navigator.clipboard.writeText(v) : Promise.reject()).then(() => toast('Invite link copied!'), () => { $('lobLink').select(); document.execCommand('copy'); toast('Invite link copied!'); }); };
 $('leaveBtn').onclick = () => leaveOnline('');
-$('lobStart').onclick = () => { Audio2.init(); if (!Net.host) return; if (!pickOk()) return; hostStartSession(programFor(G.pick)); };
+$('lobStart').onclick = () => {
+  Audio2.init(); if (!Net.host) return; if (!pickOk()) return;
+  // anti-cheat: nobody plays until their check has passed; anyone who failed watches
+  const wait = G.lobby.players.filter(p => AC.status(p.id) === 'checking'), bad = G.lobby.players.filter(p => AC.status(p.id) === 'fail');
+  if (wait.length) { toast(`Anti-cheat is still checking ${wait.map(p => p.name).join(', ')} - give it a few seconds`, 3500); return; }
+  if (bad.length) toast(`${bad.map(p => p.name).join(', ')} failed the anti-cheat check and will only watch`, 4500);
+  hostStartSession(programFor(G.pick));
+};
 $('resNext').onclick = hostContinue;
+$('dqBtn').onclick = openDQ; $('resDQ').onclick = openDQ; $('dqCancel').onclick = closeDQ;
 /* skipping only ever touches bots: friends' turns always play out */
 function skipBots() { G.skipBots = true; store.set('mr_skipbots', true); $('skipBtn').classList.add('hidden'); toast('Skipping bot turns (change it on the menu)'); if (G.ev && G.ev.skipNow) G.ev.skipNow(); }
 $('skipBtn').onclick = skipBots;

@@ -42,6 +42,7 @@ Runners are locked in their own lanes. Every event ends with a medal ceremony on
   - P4: `←` / `→`
   - Field events and weightlifting take turns. Press `Esc` (or the menu's *Bot turns: skip*) to skip CPU turns; friends' turns always play out.
 - **Online private rooms:** one player clicks *Create private room* and shares the code or invite link (`?room=CODE`). Room traffic is relayed through free public MQTT brokers over secure WebSockets (HiveMQ, EMQX, shiftr.io), so it works on mobile data and strict Wi-Fi. No server is needed. Players who lock their phone or switch apps stay in the room: they reconnect and catch up to the current event when they come back.
+- **Anti-cheat (online):** the host is the referee. Before a friend can play, the host checks that their game is the same version, that its code hasn't been changed while running, that no speed-hack tool has replaced the browser's clocks, and that their game clock keeps pace with real time. Anyone who fails can only watch. The checks keep running all game, and the events referee what each player reports: a runner faster than top speed, a finish time that's out of reach, or an impossible throw, jump or score is disqualified on the spot. The host can also disqualify anyone with the 🚩 button, during an event or on the results screen; results, points and the podium update for everyone.
 - **Phones:** on-screen TAP / ACTION buttons appear on touch screens.
 - **CPU athletes:** add 0–7 to fill the lanes, and pick how good they are on the menu (*Bots: Easy / Normal / Hard*).
 

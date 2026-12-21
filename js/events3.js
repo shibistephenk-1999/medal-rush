@@ -214,6 +214,7 @@ class VaultEv extends TurnEv {
   delayFor(m) { return m.ok ? 4800 : 2400; }
   quickAtt(p) { const sk = p.skill || 0.6, n = this.rnd() < sk * 0.8 ? 2 : 1, e = Math.abs((this.rnd() - 0.5) * 1.6 * (1.15 - sk)); const sc = this.score(n, e, 0.75 + 0.25 * sk); return { val: sc.total, ok: true }; }
   skipText(m) { return m.val.toFixed(3); }
+  capVal() { return this.score(3, 0, 1).total + 0.001; }   // the best vault there is: 3 flips, a perfect landing
   score(n, e, q) { const D = n < 1 ? 1.5 : 2.4 + 1.6 * Math.min(n, 3); let E = 9.6 - 4 * e - 1.2 * (1 - q); if (e < 0.25) E += 0.2; if (e > 1.0) E -= 2.5; E = clamp(E, 0, 10); return { D: +D.toFixed(1), E: +E.toFixed(3), total: +(D + E).toFixed(3) }; }
   lineup() { this.parts.forEach((p, i) => { if (p === this.active) return; p.ath.g.position.set(this.V.start - 3 + (i % 4) * 1.1, 0, this.z + 3 + Math.floor(i / 4) * 1.1); p.ath.face(Math.PI / 2); p.ath.g.position.y = 0; p.ath.pose.pitch = 0; p.ath.apply(); }); }
   beginAttempt(p, m) {
@@ -443,7 +444,7 @@ class ClimbEv {
     if (this.ended) return;
     if (!force && this.parts.some(p => p.r.fin === null)) return;
     this.ended = true; World.excite(0.9); Audio2.cheer(1.1);
-    setTimeout(() => this.ctx.finish(this.parts.map(p => ({ pid: p.id, val: p.r.fin, note: p.r.fin == null ? 'DNF' : '' })), 'asc'), 2000);
+    setTimeout(() => !this.dead && this.ctx.finish(this.parts.map(p => ({ pid: p.id, val: p.r.fin, note: p.r.fin == null ? 'DNF' : '' })), 'asc'), 2000);
   }
   packState() { const d = {}; this.parts.forEach(p => { if (this.ctx.isOwner(p) && p.r.st !== 'done') d[p.id] = [+p.r.y.toFixed(2), +p.r.v.toFixed(2)]; }); return d; }
   applyState(id, a) { const p = this.part(id); if (!p || this.ctx.isOwner(p)) return; p.r.netY = a[0]; p.r.netV = a[1]; p.r.netT = performance.now() / 1000; if (p.r.st === 'idle') p.r.st = 'run'; }

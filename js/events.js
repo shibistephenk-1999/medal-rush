@@ -205,12 +205,37 @@ class RaceEv {
       setTimeout(() => { if (this.dead) return; this.fsLock = false; this.resetRunners(); this.beginSeq(m.d); }, 2800);
     }
     else if (m.t === 'done') {
-      const p = this.part(m.pid); if (!p) return;
+      const p = this.part(m.pid); if (!p || p.r.dq) return;
+      if (this.ctx.isHost() && !this.ctx.isOwner(p) && p.r.st !== 'done' && this.checkFinish(p, m.time)) return;
       if (!this.ctx.isOwner(p)) { p.r.fin = m.time; p.r.react = m.react; p.r.st = 'done'; }
       if (this.ctx.isHost()) this.checkEnd();
     }
   }
   part(id) { return this.parts.find(p => p.id === id); }
+  /* ---- referee (host only): another player's computer runs their athlete, so check what it reports.
+     A runner can't cover more ground than top speed allows since the host's gun (they hear the gun later than
+     the host does, so honest players are always inside the limit), and a finish time can't beat that either. */
+  secs() { return (performance.now() - this.gunWall) / 1000; }
+  checkRun(p, x, v) {
+    if (this.phase !== 'run' && this.phase !== 'set') return;
+    const t = this.secs(), r = p.r;
+    if (t <= 0 ? x > 0.6 : x > this.vmax * 1.03 * t + 1.5 || v > this.vmax * 1.12) r.strikes++; else r.strikes = Math.max(0, r.strikes - 0.25);
+    if (r.crossT === null && x >= this.dist) r.crossT = t;
+    if (r.strikes >= 3) this.ctx.dq(p.id, 'speed');
+  }
+  checkFinish(p, time) {
+    const t = this.secs(), best = this.dist / this.vmax + 0.9;   // flat out from the gun: the fastest anyone can do this distance
+    const why = !(time > 0) || time < best ? 'time'
+      : time > t + 0.75 ? 'clock'                                             // claims longer than has really passed: their game runs fast
+      : p.r.crossT !== null && time < p.r.crossT - 3.5 ? 'time' : null;        // claims much faster than when we saw them cross
+    if (why) this.ctx.dq(p.id, why);
+    return !!why;
+  }
+  onDQ(pid) {
+    const p = this.part(pid); if (!p) return;
+    Object.assign(p.r, { dq: true, st: 'dq', fin: null });
+    if (this.ctx.isHost()) this.checkEnd();
+  }
   catchUp(m) { if (m.t === 'go' && !this.went) { m.ei = evTag(); G.ev.msg(m); } }
   resetRunners() {
     this.parts.forEach(p => {
@@ -221,6 +246,9 @@ class RaceEv {
   }
   beginSeq(delay) {
     this.phase = 'marks'; this.seqT = 0; this.gunAt = 2.6 + delay; this.raceT = 0; this.photoTaken = false;
+    // referee clock: when the gun goes on the host, in real time. Everyone else hears it later (network), never earlier
+    this.gunWall = performance.now() + this.gunAt * 1000;
+    this.parts.forEach(p => { p.r.strikes = 0; p.r.crossT = null; });
     this.parts.forEach(p => { if (!p.r.dq) p.r.st = 'marks'; if (p.brain) { p.brain.fs = this.rnd() < 0.03 * (1 - p.skill); p.brain.react = 0.12 + this.rnd() * 0.12 * (1.4 - p.skill); } });
     this.ctx.hud.big('', 'Tap your key in rhythm. Keep the needle in the green!', 2400); TV.pop('ON YOUR MARKS', 'small', 1700); Audio2.say('On your marks');
     if (this.oval) this.startCam(false); else World.camTo(V3(this.startX + 9, 1.4, TR.laneZ(6) + 3), V3(this.startX - 0.5, 0.5, TR.laneZ(3.5)), 1.5, 40);
@@ -271,7 +299,7 @@ class RaceEv {
     let lead = null, sumX = 0, nH = 0;
     this.parts.forEach(p => {
       const r = p.r, ath = p.ath;
-      if (r.dq) return;
+      if (r.dq) { ath.blendTo(POSES.sad, dt, 4); return; }
       const owned = ctx.isOwner(p);
       const prevX = r.x;
       if (owned) {
@@ -402,6 +430,7 @@ class RaceEv {
     if (!force && live.some(p => p.r.fin === null)) return;
     this.ended = true;
     setTimeout(() => {
+      if (this.dead) return;   // quit or moved on meanwhile: these results belong to a race that is gone
       const rows = this.parts.map(p => ({ pid: p.id, val: p.r.dq ? null : p.r.fin, note: p.r.dq ? 'DQ' : p.r.fin === null ? 'DNF' : '', react: p.r.react, hh: p.hh || 0 }));
       this.ctx.finish(rows, 'asc');
     }, 2200);
@@ -409,7 +438,9 @@ class RaceEv {
   packState() { const d = {}; this.parts.forEach(p => { if (this.ctx.isOwner(p) && !p.r.dq) d[p.id] = [+p.r.x.toFixed(2), +p.r.v.toFixed(2), p.r.hh, p.r.air >= 0 ? +p.r.tox.toFixed(2) : -1, p.r.react === null ? 0 : 1]; }); return d; }
   applyState(id, a) {
     const p = this.part(id); if (!p || this.ctx.isOwner(p)) return;
-    const r = p.r; r.netX = a[0]; r.netV = a[1]; r.hh = a[2]; r.air = a[3] >= 0 ? 0 : -1; if (a[3] >= 0) r.tox = a[3]; r.netT = performance.now() / 1000;
+    const r = p.r; if (r.dq) return;
+    if (this.ctx.isHost() && !p.cpu) this.checkRun(p, a[0], a[1]);
+    r.netX = a[0]; r.netV = a[1]; r.hh = a[2]; r.air = a[3] >= 0 ? 0 : -1; if (a[3] >= 0) r.tox = a[3]; r.netT = performance.now() / 1000;
     if (a[4] && r.react === null) r.react = 0;
   }
   photoInfo() { return this.photoOK ? 'PHOTO FINISH' : null; }
@@ -434,12 +465,16 @@ class TurnEv {
     this.cur = null;
     if (!nx) { if (!this.finished) { this.finished = true; this.ctx.finish(this.rows(), 'desc'); } return; }
     const p = this.part(nx.pid);
+    if (p && p.dq) {   // disqualified: their turns are passed over
+      this.ctx.send({ t: 'att', pid: p.id, n: nx.n, kg: nx.kg, val: null, ok: false, skip: 1, dqd: 1 });
+      this.skipT = setTimeout(() => this.hostNext(), 300); return;
+    }
     if (p && p.cpu && G.skipBots) {
       // bots' attempts are worked out instantly: no run-up to sit through
       this.ctx.send(Object.assign({ t: 'att', pid: p.id, n: nx.n, kg: nx.kg, skip: 1 }, this.quickAtt(p, nx)));
       this.skipT = setTimeout(() => this.hostNext(), 450); return;
     }
-    this.cur = { pid: nx.pid, n: nx.n };
+    this.cur = { pid: nx.pid, n: nx.n, kg: nx.kg };
     this.seq = (this.seq || 0) + 1;
     this.ctx.send(Object.assign({ t: 'turn', seq: this.seq }, nx));
   }
@@ -455,13 +490,31 @@ class TurnEv {
     else if (m.t === 'att') {
       const p = this.part(m.pid); if (!p) return;
       p._done = p._done || new Set(); if (p._done.has(m.n)) return; p._done.add(m.n);
-      if (m.skip) { TV.lower(pFlag(p), p.name, 'BOT · ' + (this.skipText ? this.skipText(m) : (m.ok ? 'OK' : 'X')), 1300); if (p === this.active && this.st) { this.st.p.ath.setPose(POSES.ready); } }
+      // referee: a result another player's game reports has to be possible. If not, they are out and the attempt is void
+      if (this.ctx.isHost() && !m.skip && !m.timeout && !p.cpu && !this.ctx.isOwner(p) && this.implausible(p, m)) { this.ctx.dq(p.id, 'result'); m = Object.assign({}, m, { val: null, ok: false }); }
+      if (m.skip) { TV.lower(pFlag(p), p.name, m.dqd ? 'DISQUALIFIED' : 'BOT · ' + (this.skipText ? this.skipText(m) : (m.ok ? 'OK' : 'X')), 1300); if (p === this.active && this.st) { this.st.p.ath.setPose(POSES.ready); } }
       if (p === this.active) { this.attemptDone = true; TV.counter(null); if (m.timeout) TV.pop('TIME OUT', 'red', 1500); }
       if (p.att.length <= m.n) p.att[m.n] = m.val;
       this.recordAtt(p, m);
       this.refreshSide();
       if (this.ctx.isHost() && this.cur && this.cur.pid === m.pid && this.cur.n === m.n) { this.cur = null; clearGameTimeout(this.toT); gameTimeout(() => { if (!this.dead) this.hostNext(); }, m.skip ? 400 : this.delayFor ? this.delayFor(m) : m.ok ? 5400 : 2300); }
     } else this.msg2 && this.msg2(m);
+  }
+  onDQ(pid) { const p = this.part(pid); if (p) p.dq = true; }
+  implausible(p, m) {
+    const v = m.val; if (v == null) return false;
+    if (Array.isArray(v)) return v.length > 3 || v.some(x => !Number.isInteger(x) || x < 0 || x > 10);   // bowling: pins per roll
+    if (typeof v !== 'number' || !isFinite(v) || v < 0) return true;
+    const kg = this.cur && this.cur.pid === m.pid ? this.cur.kg : undefined;
+    if (kg != null) return v !== kg;   // bar and lifting: you can only make the height or weight that was set
+    const c = this.capVal(); return c != null && v > c;
+  }
+  /* the furthest / highest scoring attempt the game's physics allows: a perfect bot's attempt, plus a margin */
+  capVal() {
+    if (this._cap !== undefined) return this._cap;
+    this._cap = null; const keep = this.rnd; this.rnd = Math.random;   // don't use up the shared random sequence
+    try { let mx = -1; for (let i = 0; i < 60; i++) { const a = this.quickAtt({ skill: 1.2, id: '_cap' }, { n: 0, kg: null }); if (a && typeof a.val === 'number') mx = Math.max(mx, a.val); } if (mx > 0) this._cap = mx * 1.12 + 0.3; } catch (e) { }
+    this.rnd = keep; return this._cap;
   }
   playIntro(site) {
     const E = EVENTS[this.key], ctx = this.ctx;

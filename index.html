@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <title>Medal Rush: Track &amp; Field Party</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><circle cx='32' cy='38' r='20' fill='%23ffd34d' stroke='%23b8860b' stroke-width='4'/><path d='M20 4l12 18L44 4' fill='none' stroke='%23d62828' stroke-width='7'/></svg>">
-<link rel="stylesheet" href="style.css?v=57">
+<link rel="stylesheet" href="style.css?v=59">
 </head>
 <body>
 <canvas id="c"></canvas>
@@ -20,7 +20,7 @@
   <div id="lanes"></div>
   <div id="center"></div>
   <button id="skipBtn" class="hidden">Skip bot turns ⏭ (Esc)</button>
-  <div id="hudBar"><button id="pauseBtn" title="Pause (P)">⏸</button><button id="muteBtn" title="Sound on/off (M)">🔊</button><button id="quitBtn" title="Quit to menu">✕</button></div>
+  <div id="hudBar"><button id="dqBtn" class="hidden" title="Disqualify a player (host)">🚩</button><button id="pauseBtn" title="Pause (P)">⏸</button><button id="muteBtn" title="Sound on/off (M)">🔊</button><button id="quitBtn" title="Quit to menu">✕</button></div>
   <div id="pauseOv" class="hidden"><div>PAUSED</div><small>Press P or tap to carry on</small></div>
 </div>
 <div id="touch" class="hidden"><button id="tTap">TAP</button><button id="tAct">ACTION</button></div>
@@ -64,6 +64,7 @@
       <div id="lobList"></div>
       <div id="lobCpu" class="row"><label>CPU athletes <b id="cpuV2">2</b></label><input id="cpuN2" type="range" min="0" max="7" value="2"></div>
       <div id="lobWait" class="muted">Waiting for the host to start…</div>
+      <div id="lobAC" class="acMsg hidden"></div>
       <div class="row end"><button id="leaveBtn" class="ghost">Leave</button><button id="lobStart" class="go">START ▶</button></div>
     </div>
     <div class="roomR" id="lobHost">
@@ -81,9 +82,17 @@
     <div id="photoCap" class="muted"></div>
     <table id="resTable"></table>
     <div id="standBox"></div>
-    <div class="row end"><span id="resWait" class="muted"></span><button id="resNext" class="go">Continue ▶</button></div>
+    <div class="row end"><span id="resWait" class="muted"></span><button id="resDQ" class="ghost hidden" title="Disqualify a player (host)">🚩 Disqualify…</button><button id="resNext" class="go">Continue ▶</button></div>
   </div>
 </div>
+
+<!-- host: disqualify a player from the current event -->
+<div id="dqOv" class="hidden"><div class="card dqBox">
+  <h2>🚩 Disqualify from this event</h2>
+  <p class="muted">For anyone you catch cheating. They lose this event's result and points; everyone sees it.</p>
+  <div id="dqList"></div>
+  <div class="row end"><button id="dqCancel" class="ghost">Cancel</button></div>
+</div></div>
 
 <!-- LEADERBOARDS -->
 <div id="boards" class="screen hidden">
@@ -116,13 +125,14 @@
 <script src="js/athlete.js?v=59"></script>
 <script src="js/models.js?v=71"></script>
 <script src="js/net.js?v=57"></script>
-<script src="js/events.js?v=57"></script>
+<script src="js/events.js?v=60"></script>
 <script src="js/events2.js?v=57"></script>
-<script src="js/events3.js?v=57"></script>
+<script src="js/events3.js?v=59"></script>
 <script src="js/events4.js?v=57"></script>
 <script src="js/ragdoll.js?v=57"></script>
 <script src="js/events5.js?v=57"></script>
 <script src="js/cine.js?v=57"></script>
-<script src="js/game.js?v=58"></script>
+<script src="js/anticheat.js?v=1"></script>
+<script src="js/game.js?v=61"></script>
 </body>
 </html>

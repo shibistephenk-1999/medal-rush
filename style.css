@@ -74,6 +74,17 @@ kbd{display:inline-block;background:#fff;color:#111;border-radius:5px;padding:1p
 #hudBar{position:absolute;right:14px;top:12px;display:flex;gap:6px;pointer-events:auto;z-index:8}
 #hudBar button{min-width:40px;height:38px;padding:0 10px;font-size:17px;background:rgba(0,0,0,.55);border-radius:8px}
 #hudBar #quitBtn.arm{background:#c62828;font-size:14px}
+.ac{font-size:12px;margin-left:6px;padding:1px 6px;border-radius:6px;background:rgba(255,255,255,.1)}
+.ac.ok{color:#7be08f}.ac.bad{color:#ff8a8a;background:rgba(198,40,40,.25)}.ac.wait{color:#ffd34d}
+.acMsg{margin-top:8px;padding:8px 10px;border-radius:8px;background:rgba(198,40,40,.25);color:#ffb0b0;font-size:14px}
+#dqOv{position:fixed;inset:0;z-index:40;display:flex;align-items:center;justify-content:center;background:rgba(5,10,25,.6)}
+#dqOv.hidden{display:none}
+.dqBox{max-width:380px;width:92%}
+#dqList{display:flex;flex-direction:column;gap:6px;margin:10px 0}
+#dqList button{display:flex;align-items:center;gap:8px;text-align:left}
+#dqList .dot{display:inline-block;width:12px;height:12px;border-radius:50%}
+#resTable tr.dq td{color:#ff8a8a;text-decoration:line-through}
+#resTable tr.dq td.v:last-child,#resTable tr.dq td:nth-child(4){text-decoration:none}
 body.online #pauseBtn{display:none}
 #pauseOv{position:fixed;inset:0;z-index:20;display:flex;flex-direction:column;align-items:center;justify-content:center;background:rgba(5,10,25,.55);pointer-events:auto;cursor:pointer}
 #pauseOv div{font-size:54px;font-weight:900;letter-spacing:6px;color:#ffd34d}
