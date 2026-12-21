@@ -34,7 +34,7 @@ const AthModels = (() => {
     paintMasks(body.geometry, J, L, R, front, H, fem);
     const hipY = (J.thigh_l.y + J.thigh_r.y) / 2, kneeY = (J.calf_l.y + J.calf_r.y) / 2, ankY = (J.foot_l.y + J.foot_r.y) / 2;
     const shX = Math.abs(J.upperarm_l.x), armpitY = J.upperarm_l.y - 0.09;
-    const kitLines = {
+    const kitLines = { z: null,
       y: new THREE.Vector4(ankY + 0.035, kneeY + (hipY - kneeY) * 0.5, J.spine_01.y + 0.02, J.neck_01.y - 0.02),   // shoe top, shorts hem, waistband, neck base
       x: new THREE.Vector4(0.055, shX * 0.62, armpitY, shX * 0.55 + Math.abs(J.hand_l.x) * 0.45)                 // strap inner, strap outer, armpit height, sleeve end (suits)
     };
@@ -51,7 +51,22 @@ const AthModels = (() => {
     // how much of the chest's movement the bib should share (it sits on the chest, between and below the soft tissue)
     const jg = body.geometry.attributes.aJig; let bibW = 0;
     for (let i = 0; i < pos.count; i++) { const z = pos.getZ(i) * front; if (z > 0 && Math.abs(pos.getX(i)) < 0.07 && Math.abs(pos.getY(i) - bibY) < 0.05) bibW = Math.max(bibW, jg.getX(i)); }
-    return { scene, meshes, body, J, L, R, front, H, kitLines, band, fem, bibW: bibW * 0.8, bib: { y: bibY, f: fz, b: bz }, skinAvg: avgColor(body.material.map, true), hairAvg: avgColor((meshes.Hair_Buzzed || meshes.Hair_Long || body).material.map, false) };
+    // sports bra: its lower band sits just under the chest tissue; briefs: crotch height for the high-cut leg line
+    let under = 9, crotch = 9;
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i) * front;
+      if (z > 0 && jg.getX(i) > 0.04 && Math.abs(x) < 0.2 && y > J.spine_01.y) under = Math.min(under, y);
+      if (Math.abs(x) < 0.012 && y > kneeY && y < hipY) crotch = Math.min(crotch, y);   // lowest point of the body between the legs
+    }
+    if (under > 8) under = J.spine_02.y + 0.02;
+    if (crotch > 8) crotch = hipY - 0.1;
+    kitLines.z = new THREE.Vector4(under - 0.012, hipY + 0.075, crotch - 0.012, hipY + 0.035);   // bra band, briefs waist, crotch, leg cut at the side
+    // hip number: on the side of the hip, just under the waistband
+    const hy = hipY + 0.02; let hx = 0, hz = 0, hn = 0;
+    for (let i = 0; i < pos.count; i++) { const y = pos.getY(i); if (Math.abs(y - hy) < 0.015 && pos.getX(i) > hx - 0.005) { const x = pos.getX(i); if (x > hx) { hx = x; } } }
+    for (let i = 0; i < pos.count; i++) { const y = pos.getY(i), x = pos.getX(i); if (Math.abs(y - hy) < 0.015 && x > hx - 0.012) { hz += pos.getZ(i) * front; hn++; } }
+    const hip = { x: hx + 0.004, y: hy, z: hn ? hz / hn : J.pelvis.z * front };
+    return { scene, meshes, body, J, L, R, front, H, kitLines, band, fem, hip, bibW: 0, bib: { y: bibY, f: fz, b: bz }, skinAvg: avgColor(body.material.map, true), hairAvg: avgColor((meshes.Hair_Buzzed || meshes.Hair_Long || body).material.map, false) };
   }
   /* average colour (linear) of a texture, ignoring the grey underwear when it is skin */
   function avgColor(tex, skinOnly) {
@@ -117,7 +132,7 @@ const AthModels = (() => {
       base(sh); Object.assign(sh.uniforms, U);
       sh.vertexShader = 'attribute vec4 aKit;\nattribute vec2 aJig;\nuniform vec3 uJig, uJig2;\nvarying vec4 vKit;\nvarying vec3 vBind;\n' + sh.vertexShader
         .replace('#include <skinning_vertex>', '#include <skinning_vertex>\n transformed += uJig * aJig.x + uJig2 * aJig.y; vKit = aKit; vBind = position;');
-      sh.fragmentShader = 'uniform vec3 uKit, uKit2, uShoe, uTint; uniform float uSuit, uPaint, uFront; uniform vec4 uKY, uKX;\nvarying vec4 vKit;\nvarying vec3 vBind;\n' + sh.fragmentShader
+      sh.fragmentShader = 'uniform vec3 uKit, uKit2, uShoe, uTint, uSkinC; uniform float uSuit, uPaint, uFront; uniform float uFem; uniform vec4 uKY, uKX, uKZ;\nvarying vec4 vKit;\nvarying vec3 vBind;\n' + sh.fragmentShader
         .replace('#include <map_fragment>', `#include <map_fragment>
           if (uPaint > 0.5) {
             // kit lines drawn on the body's rest shape (T-pose, metres): tank top, shorts, shoes; officials get full suits
@@ -128,13 +143,22 @@ const AthModels = (() => {
             // armholes curve in from the armpit to the strap; the back is a narrower racerback
             float lim = fz > 0.0 ? mix(0.32, uKX.y, smoothstep(uKX.z - 0.02, uKX.z + 0.07, y))
                                  : mix(0.32, uKX.y * 0.72, smoothstep(uKX.z - 0.08, uKX.z + 0.05, y));
-            float torso = smoothstep(uKY.z - 0.004, uKY.z + 0.004, y) * (1.0 - smoothstep(neck - 0.004, neck + 0.004, y)) * (1.0 - smoothstep(lim - 0.004, lim + 0.004, ax));
+            // officials: suit jacket down to the waist. Women: sports bra down to the band under the chest. Men: no top.
+            float low = mix(uKY.z, uKZ.x, uFem * (1.0 - uSuit));
+            float torso = smoothstep(low - 0.004, low + 0.004, y) * (1.0 - smoothstep(neck - 0.004, neck + 0.004, y)) * (1.0 - smoothstep(lim - 0.004, lim + 0.004, ax));
             float arm = step(uKX.y + 0.02, ax) * step(ax, uKX.w) * step(uKX.z - 0.07, y);
-            float top = clamp(torso + uSuit * (arm + step(uKY.z - 0.05, y) * step(y, uKY.w - 0.02) * step(ax, uKX.y + 0.1)), 0.0, 1.0) * step(ax, uKX.w);
+            float top = clamp(torso * max(uSuit, uFem) + uSuit * (arm + step(uKY.z - 0.05, y) * step(y, uKY.w - 0.02) * step(ax, uKX.y + 0.1)), 0.0, 1.0) * step(ax, uKX.w);
             float leg = step(uKY.x, y) * step(y, uKY.y);
-            float sho = clamp(step(uKY.y, y) * step(y, uKY.z) * step(ax, 0.3) + uSuit * leg, 0.0, 1.0) * (1.0 - top);
+            // men: running shorts to mid-thigh. Women: high-cut briefs, the leg line rising from the crotch to the hip
+            float shorts = step(uKY.y, y) * step(y, uKY.z) * step(ax, 0.3);
+            float cut = mix(uKZ.z, mix(uKZ.w, uKZ.z + (uKZ.w - uKZ.z) * 0.45, step(fz, 0.0)), smoothstep(0.025, 0.15, ax));
+            float briefs = smoothstep(cut - 0.004, cut + 0.004, y) * (1.0 - smoothstep(uKZ.y - 0.004, uKZ.y + 0.004, y)) * step(ax, 0.3);
+            float sho = clamp(mix(shorts, briefs, uFem * (1.0 - uSuit)) + uSuit * leg, 0.0, 1.0) * (1.0 - top);
             float shoe = step(y, uKY.x);
             vec3 c = tx * uTint;
+            // the model's texture has grey underwear painted on: show skin there unless the kit covers it
+            float grey = (1.0 - smoothstep(0.015, 0.05, tx.r - tx.b)) * step(y, uKY.w);
+            c = mix(c, uSkinC * clamp(lum * 2.2, 0.8, 1.1), grey);
             c = mix(c, uKit * fab, top); c = mix(c, uKit2 * fab, sho);
             c = mix(c, mix(uShoe * fab, vec3(0.08), step(y, 0.018)), shoe);
             diffuseColor.rgb = c;
@@ -155,8 +179,8 @@ const AthModels = (() => {
     const col = h => new THREE.Color(h);
     const U = { uKit: { value: col(o.color || 0xd62828) }, uKit2: { value: col(o.color2 || 0x15151a) }, uShoe: { value: col(o.shoe || 0xf2f2f2) },
       uTint: { value: col(o.skin || 0xc68c62).multiply(new THREE.Color(1 / t.skinAvg.r, 1 / t.skinAvg.g, 1 / t.skinAvg.b)).multiplyScalar(0.95) },
-      uSuit: { value: o.suit ? 1 : 0 }, uPaint: { value: 1 }, uJig: { value: V() }, uJig2: { value: V() }, uFront: { value: t.front }, uKY: { value: t.kitLines.y }, uKX: { value: t.kitLines.x } };
-    const UH = { uKit: U.uKit, uKit2: U.uKit2, uShoe: U.uShoe, uSuit: U.uSuit, uPaint: { value: 0 }, uJig: { value: V() }, uJig2: { value: V() }, uFront: U.uFront, uKY: U.uKY, uKX: U.uKX,
+      uSkinC: { value: col(o.skin || 0xc68c62).multiplyScalar(0.95) }, uSuit: { value: o.suit ? 1 : 0 }, uPaint: { value: 1 }, uJig: { value: V() }, uJig2: { value: V() }, uFront: { value: t.front }, uKY: { value: t.kitLines.y }, uKX: { value: t.kitLines.x }, uKZ: { value: t.kitLines.z }, uFem: { value: t.fem ? 1 : 0 } };
+    const UH = { uKit: U.uKit, uKit2: U.uKit2, uShoe: U.uShoe, uSuit: U.uSuit, uPaint: { value: 0 }, uJig: { value: V() }, uJig2: { value: V() }, uFront: U.uFront, uKY: U.uKY, uKX: U.uKX, uKZ: U.uKZ, uFem: U.uFem, uSkinC: U.uSkinC,
       uTint: { value: col(o.hair || 0x1b120c).multiply(new THREE.Color(1 / Math.max(0.05, t.hairAvg.r), 1 / Math.max(0.05, t.hairAvg.g), 1 / Math.max(0.05, t.hairAvg.b))) } };
     const bm = bodyMat(t.body.material.map, U), hm = bodyMat(t.meshes[Object.keys(meshes).find(k => /Hair|Eyebrows/.test(k))].material.map, UH);
     const em = World.toon({ map: t.meshes.Eyes.material.map }); em.skinning = true;
@@ -187,7 +211,12 @@ const AthModels = (() => {
     });
     // hide the old shapes, move the bibs onto the new chest
     ath.rigMeshes.forEach(m => { m.visible = false; });
-    if (ath.bibs && !o.suit) ath.bibs.forEach((b, i) => { b.visible = true; b.position.set(0, t.bib.y * k - S1.y, (i ? t.bib.b : t.bib.f) * k - (S1.z - P0.z) - P0.z + (i ? -0.012 : 0.012)); });
+    // no tops to pin a bib on: the numbers go on the hips, one on each side, as in sprint races
+    if (ath.bibs && !o.suit) ath.bibs.forEach((b, i) => {
+      const sg = i ? -1 : 1; ath.pelvis.add(b); b.visible = true;
+      b.position.set(sg * t.hip.x * k, t.hip.y * k - P0.y, t.hip.z * k - P0.z);
+      b.rotation.set(0, sg * Math.PI / 2, 0); b.scale.setScalar(0.5);
+    });
     if (ath.band) { const B = t.band; ath.band.visible = true; ath.band.position.set(0, B.y * k, B.z * k); ath.band.scale.set(B.rx * k / 0.108, B.rz * k / 0.108, 1.2); }
     ath.body.add(root);
     // calibrate, all in the athlete's body space: game skeleton in its rest pose (arms and legs straight down)
