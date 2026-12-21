@@ -118,7 +118,7 @@ function makeSpecs(humans, cpuN) {
 
 /* ---------------- session flow (host decides, everyone follows) ---------------- */
 function hostStartSession(program) {
-  const humans = Net.online ? G.lobby.players.filter(p => AC.status(p.id) === 'ok').map(p => ({ name: p.name, color: p.color, owner: p.id, ks: 0, ch: p.ch })) : G.locals.map((l, i) => ({ name: l.name, color: l.color, owner: Net.myId, ks: i }));
+  const humans = Net.online ? G.lobby.players.map(p => ({ name: p.name, color: p.color, owner: p.id, ks: 0, ch: p.ch })) : G.locals.map((l, i) => ({ name: l.name, color: l.color, owner: Net.myId, ks: i }));
   const cpuN = Net.online ? +$('cpuN2').value : G.cpuN;
   const specs = makeSpecs(humans, Math.max(0, Math.min(cpuN, 8 - humans.length)));
   Net.send({ t: 'sess', id: Math.random().toString(36).slice(2, 8), parts: specs, program });
@@ -155,7 +155,6 @@ function onEv(m) {
   G.parts.forEach(p => p.ath.g.visible = true);
   show('hud'); HUD.clear(); World.conf.stop();
   G.ev = EVENTS[key].make(G.parts, m.seed, ctx);
-  if (Net.host && Net.online) G.parts.filter(p => !p.cpu && AC.banned(p.owner)).forEach(p => ctx.dq(p.id, 'anticheat'));
   World.warm();
   const n = G.sess.program.length; HUD.title(EVENTS[key].name.toUpperCase() + (n > 1 ? `  ·  EVENT ${m.i + 1}/${n}` : ''));
   World.excite(0.4);
@@ -223,7 +222,7 @@ function onDQ(m) {
   if (!G.sess) return;
   G.evDQ = G.evDQ || {}; if (G.evDQ[m.pid]) return; G.evDQ[m.pid] = m.why || 'host';
   const s = G.sess.parts.find(p => p.id === m.pid); if (!s) return;
-  const why = { speed: 'impossible speed', time: 'impossible finish time', clock: 'game running too fast', host: 'called by the host', result: 'impossible result', anticheat: 'failed the anti-cheat check' }[m.why] || m.why;
+  const why = { speed: 'impossible speed', time: 'impossible finish time', clock: 'game running too fast', host: 'called by the host', result: 'impossible result' }[m.why] || m.why;
   toast(`🚩 ${s.name} is disqualified (${why})`);
   if (G.stage === 'ev') {
     if (G.ev && G.ev.onDQ) G.ev.onDQ(m.pid);
@@ -365,8 +364,8 @@ Net.onMsg = m => {
     case 'res': if (fromHost(m)) onRes(m); return;
     case 'final': if (fromHost(m)) onFinal(); return;
     case 'menu': if (fromHost(m)) backToMenu(); return;
-    case 'hello': if (Net.host && Net.online) { lobbyHello(m); AC.onReport(m.f, m.ac); } return;
-    case 'ping': if (Net.host && Net.online) { AC.onReport(m.f, m.ac); G.lobby.seen.set(m.f, performance.now()); const lp = G.lobby.players.find(p => p.id === m.f); if (!lp && m.name) lobbyHello(m); else if (lp && chOf(m.ch) !== lp.ch) { lp.ch = chOf(m.ch); pushLobby(); if (G.screen === 'lobby') renderLobby(); } } return;
+    case 'hello': if (Net.host && Net.online) lobbyHello(m); return;
+    case 'ping': if (Net.host && Net.online) { G.lobby.seen.set(m.f, performance.now()); const lp = G.lobby.players.find(p => p.id === m.f); if (!lp && m.name) lobbyHello(m); else if (lp && chOf(m.ch) !== lp.ch) { lp.ch = chOf(m.ch); pushLobby(); if (G.screen === 'lobby') renderLobby(); } } return;
     case 'lobby': if (!Net.host) lobbyUpdate(m); return;
     case 'sync?': if (Net.host && Net.online) { const c = G.crit || {}; Net.send({ t: 'sync', to: m.f, stage: G.sess ? G.stage : 'menu', sess: G.sess ? c.sess : null, ev: c.ev || null, res: c.res || null }, { local: false }); } return;
     case 'sync': if (!Net.host && m.to === Net.myId && fromHost(m)) onSync(m); return;
@@ -388,7 +387,6 @@ function myName() { return (G.locals[0] && G.locals[0].name) || 'Player'; }
 function myChar() { const c = +store.get('mr_char', -1); return CHARS[c] ? c : -1; }
 function myColor() { return (G.locals[0] && G.locals[0].color) || COLORS[0]; }
 async function hostOnline() {
-  AC.reset();
   $('netErr').textContent = 'Opening a room…';
   try { await Net.hostRoom(); } catch (e) { $('netErr').textContent = e.message; Net.leave(); return; }
   G.lobby = { players: [{ id: Net.myId, name: myName(), color: myColor(), ch: myChar() }], seen: new Map(), hostId: Net.myId, iv: 0 };
@@ -404,7 +402,7 @@ async function hostOnline() {
   history.replaceState(null, '', '?room=' + Net.code);
   show('lobby'); renderLobby(); pushLobby();
 }
-function pushLobby() { if (Net.host && Net.online) Net.send({ t: 'lobby', players: G.lobby.players.map(p => Object.assign({}, p, { ac: AC.status(p.id), acw: AC.why(p.id) })), code: Net.code, pick: G.pick, cust: G.pick === 'custom' ? G.custom : null, cpu: +$('cpuN2').value, busy: !!G.sess, sk: syncKey(), cur: G.stage === 'ev' && G.ev && G.ev.lastMsg ? G.ev.lastMsg : null }, { local: false }); if (G.screen === 'lobby') renderLobby(); }
+function pushLobby() { if (Net.host && Net.online) Net.send({ t: 'lobby', players: G.lobby.players, code: Net.code, pick: G.pick, cust: G.pick === 'custom' ? G.custom : null, cpu: +$('cpuN2').value, busy: !!G.sess, sk: syncKey(), cur: G.stage === 'ev' && G.ev && G.ev.lastMsg ? G.ev.lastMsg : null }, { local: false }); if (G.screen === 'lobby') renderLobby(); }
 function lobbyHello(m) {
   G.lobby.seen.set(m.f, performance.now());
   if (!G.lobby.players.find(p => p.id === m.f)) {
@@ -422,11 +420,11 @@ async function joinOnline(code) {
   const t0 = performance.now();
   G.lobby.iv = Net.every(() => {
     if (!G.joined && !G.wasJoined) {
-      Net.send({ t: 'hello', name: myName(), color: myColor(), ch: myChar(), ac: AC.report() }, { local: false });
+      Net.send({ t: 'hello', name: myName(), color: myColor(), ch: myChar() }, { local: false });
       if (performance.now() - t0 > 20000) { leaveOnline('Room ' + code + ' was not found. Check the code, or ask your friend to create a new room.'); }
     } else {
       // ping doubles as a re-join if the host dropped us
-      Net.send({ t: 'ping', name: myName(), color: myColor(), ch: myChar(), ac: AC.report() }, { local: false });
+      Net.send({ t: 'ping', name: myName(), color: myColor(), ch: myChar() }, { local: false });
       const quiet = performance.now() - G.lastHost;
       if (quiet > 6000) { Net.wake(); netBanner('Reconnecting to the host…'); }
       if (quiet > 120000) leaveOnline('Lost the connection to the host.');
@@ -466,7 +464,7 @@ function renderCharPick() {
   el.querySelectorAll('.chc').forEach(d => d.onclick = () => {
     store.set('mr_char', +d.dataset.c);
     const me = G.lobby.players.find(p => p.id === Net.myId); if (me) me.ch = myChar();
-    if (Net.host) pushLobby(); else Net.send({ t: 'ping', name: myName(), color: myColor(), ch: myChar(), ac: AC.report() }, { local: false });
+    if (Net.host) pushLobby(); else Net.send({ t: 'ping', name: myName(), color: myColor(), ch: myChar() }, { local: false });
     Audio2.tap(); renderLobby();
   });
 }
@@ -475,12 +473,7 @@ function renderLobby() {
   $('lobCode').textContent = Net.code;
   $('lobLink').value = location.origin + location.pathname + '?room=' + Net.code;
   $('lobNet').textContent = Net.brokersUp ? `Relay connected (${Net.brokersUp}/3 servers) - friends on any network can join.` : 'Connecting to the relay…';
-  const acOf = p => Net.host ? AC.status(p.id) : (p.ac || 'checking'), whyOf = p => Net.host ? AC.why(p.id) : p.acw;
-  const badge = p => p.id === G.lobby.hostId ? '' : acOf(p) === 'ok' ? ' <span class="ac ok" title="Passed the anti-cheat check">✅ checked</span>' : acOf(p) === 'fail' ? ` <span class="ac bad" title="${esc(AC.WHY[whyOf(p)] || '')}">⛔ blocked</span>` : ' <span class="ac wait">⏳ anti-cheat check…</span>';
-  $('lobList').innerHTML = G.lobby.players.map(p => `<div class="lp"><span class="dot" style="background:${hex(p.color)}"></span>${esc(p.name)}${CHARS[p.ch] ? ' <span class="muted">as ' + CHARS[p.ch].name + '</span>' : ''}${p.id === (G.lobby.hostId) ? ' <span class="muted">(host)</span>' : ''}${p.id === Net.myId ? ' <span class="muted">(you)</span>' : ''}${badge(p)}</div>`).join('') || '<div class="muted">Connecting…</div>';
-  const me = G.lobby.players.find(p => p.id === Net.myId);
-  $('lobAC').classList.toggle('hidden', !(me && !Net.host && acOf(me) === 'fail'));
-  if (me && !Net.host && acOf(me) === 'fail') $('lobAC').textContent = `⛔ You failed the anti-cheat check: ${AC.WHY[whyOf(me)] || 'unknown'}. You can watch, but you can't play. Turn off anything that changes the game, then reload the page.`;
+  $('lobList').innerHTML = G.lobby.players.map(p => `<div class="lp"><span class="dot" style="background:${hex(p.color)}"></span>${esc(p.name)}${CHARS[p.ch] ? ' <span class="muted">as ' + CHARS[p.ch].name + '</span>' : ''}${p.id === (G.lobby.hostId) ? ' <span class="muted">(host)</span>' : ''}${p.id === Net.myId ? ' <span class="muted">(you)</span>' : ''}</div>`).join('') || '<div class="muted">Connecting…</div>';
   $('lobHost').classList.toggle('hidden', !Net.host); $('lobCpu').classList.toggle('hidden', !Net.host); document.querySelector('.room').classList.toggle('solo', !Net.host); $('lobStart').classList.toggle('hidden', !Net.host);
   $('lobWait').classList.toggle('hidden', Net.host);
   if (!Net.host) $('lobWait').textContent = G.lobby.busy ? 'A game is in progress - you will join the next one.' : `Waiting for the host to start… (${G.lobby.pick === 'custom' ? 'Custom: ' + (G.lobby.cust || []).filter(k => EVENTS[k]).map(k => EVENTS[k].name).join(', ') : G.lobby.pick ? (PROGRAMS[G.lobby.pick] ? PROGRAMS[G.lobby.pick].name : (EVENTS[G.lobby.pick] || {}).name || '') : ''})`;
@@ -633,10 +626,6 @@ $('copyBtn').onclick = () => { const v = $('lobLink').value; (navigator.clipboar
 $('leaveBtn').onclick = () => leaveOnline('');
 $('lobStart').onclick = () => {
   Audio2.init(); if (!Net.host) return; if (!pickOk()) return;
-  // anti-cheat: nobody plays until their check has passed; anyone who failed watches
-  const wait = G.lobby.players.filter(p => AC.status(p.id) === 'checking'), bad = G.lobby.players.filter(p => AC.status(p.id) === 'fail');
-  if (wait.length) { toast(`Anti-cheat is still checking ${wait.map(p => p.name).join(', ')} - give it a few seconds`, 3500); return; }
-  if (bad.length) toast(`${bad.map(p => p.name).join(', ')} failed the anti-cheat check and will only watch`, 4500);
   hostStartSession(programFor(G.pick));
 };
 $('resNext').onclick = hostContinue;
