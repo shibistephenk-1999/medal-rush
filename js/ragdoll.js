@@ -64,11 +64,46 @@ const Rag = (() => {
       this.bodies.push(this.body(sh, x, y, z, J.EMotionType_Static, layer));
     }
     /* a moving solid the ragdolls bump into (a fighter who is still standing) */
-    kin(key, x, y, z, dt) {
+    kin(key, x, y, z, dt, shape) {
       let id = this.kins.get(key);
-      if (!id) { id = this.body(new J.CapsuleShape(0.45, 0.3), x, y, z, J.EMotionType_Kinematic, L.KIN); this.kins.set(key, id); return; }
+      if (!id) { id = this.body(shape ? shape() : new J.CapsuleShape(0.45, 0.3), x, y, z, J.EMotionType_Kinematic, L.KIN); this.kins.set(key, id); return; }
       const p = new J.RVec3(x, y, z), r = new J.Quat(0, 0, 0, 1); this.bi.MoveKinematic(id, p, r, dt); J.destroy(p); J.destroy(r);
     }
+    sphere(r) { return new J.SphereShape(r); }
+    /* a convex shape around a set of points (pins and other props), mass from density */
+    hull(pts, density, radius = 0.005) {
+      const hs = new J.ConvexHullShapeSettings();
+      pts.forEach(q => { const v = new J.Vec3(q[0], q[1], q[2]); hs.mPoints.push_back(v); J.destroy(v); });
+      hs.mMaxConvexRadius = radius; hs.mDensity = density;
+      const res = hs.Create(); if (res.HasError()) throw new Error('hull failed');
+      const sh = res.Get(); sh.AddRef(); J.destroy(hs); (this.shapes || (this.shapes = [])).push(sh); return sh;
+    }
+    /* a loose prop: collides with the floor, other props and moving solids */
+    dynamic(shape, x, y, z, o = {}) {
+      const p = new J.RVec3(x, y, z), r = new J.Quat(0, 0, 0, 1);
+      const cs = new J.BodyCreationSettings(shape, p, r, J.EMotionType_Dynamic, L.FLY); J.destroy(p); J.destroy(r);
+      cs.mFriction = o.friction ?? 0.5; cs.mRestitution = o.bounce ?? 0.3; cs.mLinearDamping = o.damp ?? 0.05; cs.mAngularDamping = o.adamp ?? 0.1;
+      cs.mMotionQuality = J.EMotionQuality_LinearCast;
+      const b = this.bi.CreateBody(cs); J.destroy(cs);
+      const id = keep(b.GetID()); this.bi.AddBody(id, J.EActivation_Activate);
+      (this.dyn || (this.dyn = [])).push(id); return id;
+    }
+    /* put a prop somewhere, at rest (q = THREE quaternion or nothing for upright); off = take it out of the world */
+    place(id, x, y, z, q, off) {
+      if (off) { if (this.bi.IsAdded(id)) this.bi.RemoveBody(id); return; }
+      const p = new J.RVec3(x, y, z), r = q ? new J.Quat(q.x, q.y, q.z, q.w) : new J.Quat(0, 0, 0, 1), zero = new J.Vec3(0, 0, 0);
+      if (!this.bi.IsAdded(id)) this.bi.AddBody(id, J.EActivation_Activate);
+      this.bi.SetPositionAndRotation(id, p, r, J.EActivation_Activate); this.bi.SetLinearAndAngularVelocity(id, zero, zero);
+      J.destroy(p); J.destroy(r); J.destroy(zero);
+    }
+    added(id) { return this.bi.IsAdded(id); }
+    read(id, pos, quat) {
+      const p = this.bi.GetPosition(id); pos.set(p.GetX(), p.GetY(), p.GetZ());
+      if (quat) { const q = this.bi.GetRotation(id); quat.set(q.GetX(), q.GetY(), q.GetZ(), q.GetW()); }
+    }
+    /* linear and angular speed of a prop */
+    speed(id) { const v = this.bi.GetLinearVelocity(id), w = this.bi.GetAngularVelocity(id); return [Math.hypot(v.GetX(), v.GetY(), v.GetZ()), Math.hypot(w.GetX(), w.GetY(), w.GetZ())]; }
+    stepFixed(h, n = 1) { this.jolt.Step(h, n); }
     unkin(key) { const id = this.kins.get(key); if (!id) return; this.bi.RemoveBody(id); this.bi.DestroyBody(id); J.destroy(id); this.kins.delete(key); }
     /* turn an athlete into a ragdoll, keeping its current pose; vel = [x, y, z] push, spin = how wild */
     spawn(ath, vel, spin = 4, flying = false, hitDir) {
@@ -153,6 +188,8 @@ const Rag = (() => {
     dispose() {
       this.rags.slice().forEach(r => this.unspawn(r));
       [...this.kins.keys()].forEach(k => this.unkin(k));
+      (this.dyn || []).forEach(id => { if (this.bi.IsAdded(id)) this.bi.RemoveBody(id); this.bi.DestroyBody(id); J.destroy(id); });
+      (this.shapes || []).forEach(sh => sh.Release());
       this.bodies.forEach(id => { this.bi.RemoveBody(id); this.bi.DestroyBody(id); J.destroy(id); });
       J.destroy(this.jolt); this.jolt = null;
     }

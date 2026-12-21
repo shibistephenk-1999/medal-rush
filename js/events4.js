@@ -2,9 +2,10 @@
 /* ============================================================
    BOWLING: 5 frames, real scoring (strikes and spares earn bonus pins).
    Each ball: TAP locks the aim, TAP locks the spin, ACTION in the green
-   releases. The pin physics uses only + - * / and sqrt, so every browser
-   computes exactly the same pinfall from the same inputs; the bowler's
-   count is still the official one.
+   releases. The ball's path is a small deterministic model (same on every
+   device). The pins are real 3D bodies in Jolt Physics (js/ragdoll.js)
+   once it has loaded, else a flat 2D pin model. Either way the bowler's
+   device reports the official count and everyone else snaps to it.
    ============================================================ */
 const BW = { LZ: -16, FX: -8, W: 0.527, BR: 0.108, PR: 0.06, FR: 5 };
 BW.HEAD = BW.FX + 18.29;                 // head pin
@@ -67,9 +68,10 @@ Object.assign(POSES, {
   add(new THREE.BoxGeometry(2.6, 0.4, 0.5), std(0x37404f, 0.7), B.FX - 6.3, 0.22, B.LZ - 1.0);
 })();
 
+const PIN_PROF = [[0, 0], [0.026, 0], [0.042, 0.03], [0.056, 0.085], [0.0605, 0.13], [0.055, 0.185], [0.036, 0.24], [0.022, 0.272], [0.0235, 0.3], [0.03, 0.335], [0.028, 0.36], [0.015, 0.378], [0, 0.381]];
 function makePin() {
   const outer = new THREE.Group(), inner = new THREE.Group();
-  const prof = [[0, 0], [0.026, 0], [0.042, 0.03], [0.056, 0.085], [0.0605, 0.13], [0.055, 0.185], [0.036, 0.24], [0.022, 0.272], [0.0235, 0.3], [0.03, 0.335], [0.028, 0.36], [0.015, 0.378], [0, 0.381]].map(p => new THREE.Vector2(p[0], p[1]));
+  const prof = PIN_PROF.map(p => new THREE.Vector2(p[0], p[1]));
   const body = new THREE.Mesh(new THREE.LatheGeometry(prof, 18), new THREE.MeshStandardMaterial({ color: 0xf8f6f0, roughness: 0.25 }));
   body.castShadow = true; inner.add(body);
   const red = new THREE.MeshStandardMaterial({ color: 0xd01818, roughness: 0.3 });
@@ -197,6 +199,9 @@ class BowlEv extends TurnEv {
     this.onKey = e => { const d = e.type === 'keydown' ? 1 : 0; if (e.code === 'KeyA' || e.code === 'ArrowLeft') this.keys.l = d; if (e.code === 'KeyD' || e.code === 'ArrowRight') this.keys.r = d; };
     this.onMove = e => { if (e.pointerType === 'touch' && !e.isPrimary) return; this.mx = clamp((e.clientX / innerWidth - 0.5) * 2.4, -1, 1); this.mt = performance.now(); };
     addEventListener('keydown', this.onKey); addEventListener('keyup', this.onKey); addEventListener('pointermove', this.onMove);
+    // real 3D pins (Jolt): downloads during the intro; until (unless) it's ready the flat pin model is used
+    this.phys = null; this._pv = new THREE.Vector3(); this._pq = new THREE.Quaternion(); this._up = new THREE.Vector3();
+    Rag.load().then(() => { if (this.dead) return; try { this.phys = Rag.make(); this.buildPins(); } catch (e) { console.warn('3D pins off:', e); this.phys = null; } }, e => console.warn('3D pins off:', e && e.message));
     ctx.hud.title(this.name);
     World.drawScreen('BOWLING', parts.map(p => [p.name, '']), '5 frames · strikes and spares score bonus pins');
     const B = BW;
@@ -204,6 +209,47 @@ class BowlEv extends TurnEv {
     this.playIntro({ x: (B.FX + B.HEAD) / 2, z: B.LZ, a0: 0.9, sub: '5 frames · highest score wins',
       sweep: { fov: 30, p0: V3(B.HEAD + 0.2, 0.5, B.LZ + 2.6), p1: V3(B.HEAD - 1.2, 0.35, B.LZ + 1.6), l0: V3(B.HEAD + 0.3, 0.2, B.LZ), l1: V3(B.HEAD + 0.3, 0.2, B.LZ) },
       wide: { fov: 42, p0: V3(B.FX - 8, 2.4, B.LZ + 3.5), p1: V3(B.FX - 7, 2.0, B.LZ + 3), l0: V3(B.FX - 5, 1.0, B.LZ - 1), l1: V3(B.FX - 5, 1.0, B.LZ - 1) } });
+  }
+  /* ---- Jolt pins ---- */
+  buildPins() {
+    const ph = this.phys, B = BW, Z = B.LZ, L1 = B.PIT + 1.4, len = (B.PIT - B.FX) / 2, mid = (B.FX + B.PIT) / 2;
+    ph.box(mid, 0.06, Z, len, 0.05, B.W);                                                  // lane and pin deck (top at 0.11)
+    [-1, 1].forEach(sd => {
+      ph.box(mid, 0.02, Z + sd * (B.W + 0.12), len, 0.02, 0.13);                           // gutters
+      ph.box((B.HEAD - 1.2 + L1) / 2, 0.42, Z + sd * (B.W + 0.29), (L1 - B.HEAD + 1.2) / 2, 0.38, 0.04);   // kickbacks
+    });
+    ph.box(B.PIT + 0.65, 0.02, Z, 0.65, 0.02, B.W + 0.35);                                 // pit
+    ph.box(L1 - 0.05, 0.6, Z, 0.06, 0.6, B.W + 0.35);                                      // back curtain
+    // pin: the lathe profile as a convex hull, 1.5 kg
+    const pts = []; let vol = 0;
+    PIN_PROF.forEach((q, k) => { for (let a = 0; a < 10; a++) pts.push([q[0] * Math.cos(a * Math.PI / 5), q[1], q[0] * Math.sin(a * Math.PI / 5)]); if (k) { const r0 = PIN_PROF[k - 1][0], dy = q[1] - PIN_PROF[k - 1][1]; vol += Math.PI * dy * (r0 * r0 + r0 * q[0] + q[0] * q[0]) / 3; } });
+    const shape = ph.hull(pts, 1.5 / vol);
+    this.pinIds = B.PINS.map((q, i) => { const id = ph.dynamic(shape, q[0], 0.11, q[1], { friction: 0.35, bounce: 0.4, damp: 0.1, adamp: 0.3 }); if (!this.pins[i].visible) ph.place(id, 0, 0, 0, null, true); return id; });
+  }
+  pinUp(i) {
+    const ph = this.phys, id = this.pinIds[i]; if (!ph.added(id)) return false;
+    ph.read(id, this._pv, this._pq); const up = this._up.set(0, 1, 0).applyQuaternion(this._pq);
+    return up.y > 0.8 && this._pv.x < BW.PIT && this._pv.y > 0.08;
+  }
+  joltRoll(s) {
+    const sim = s.sim, ph = this.phys, b = sim.b, h = 1 / 240;
+    while (s.acc >= h && !s.pdone) {
+      s.acc -= h; s.k++;
+      const wasGone = b.gone; sim.step(h);
+      if (s.k % 2) continue;
+      const ballId = ph.kins.get('ball'), y = b.gut ? 0.06 : 0.11 + BW.BR;
+      if (b.gone) { if (!wasGone || s.k === 2) ph.place(ballId, b.x, -3, b.z); }
+      else if (s.k === 2 && ballId) ph.place(ballId, b.x, y, b.z);
+      else ph.kin('ball', b.x, y, b.z, 2 * h, () => ph.sphere(BW.BR));
+      ph.stepFixed(2 * h); s.pt += 2 * h;
+      if (s.k % 8) continue;
+      // listen for the crash, then wait for everything to stop moving
+      let moving = false;
+      this.pinIds.forEach(id => { if (!ph.added(id)) return; const [v, w] = ph.speed(id); if (v > 0.35 && !s.crash && b.x > BW.HEAD - 0.5) { s.crash = true; Audio2.clank(); Audio2.thud(); World.excite(0.6); } if (v > 0.05 || w > 0.6) moving = true; });
+      if ((b.gone || b.x > BW.PIT) && !moving) s.quiet += 8 * h; else s.quiet = 0;
+      if (s.quiet > 0.5 || s.pt > 8) s.pdone = true;
+    }
+    this.pins.forEach((m, i) => { const id = this.pinIds[i]; if (!ph.added(id)) { m.visible = false; return; } m.visible = true; ph.read(id, m.position, m.quaternion); m.inner.rotation.set(0, 0, 0); m.inner.position.y = 0; });
   }
   nextTurn() { return this.order.shift() || null; }
   turnLabel(m) { return 'Frame ' + (m.n + 1) + ' of ' + BW.FR; }
@@ -268,6 +314,7 @@ class BowlEv extends TurnEv {
     this.pins.forEach((m, i) => {
       const q = BW.PINS[i]; m.visible = all || !!standing[i];
       if (standing[i] || all) { m.position.set(q[0], 0.11, q[1]); m.rotation.set(0, 0, 0); m.inner.rotation.set(0, 0, 0); m.inner.position.y = 0; }
+      if (this.phys && this.pinIds) this.phys.place(this.pinIds[i], q[0], 0.11, q[1], null, !(standing[i] || all));
     });
   }
   /* meters: aim and spin sweep, the swing goes up and down */
@@ -324,7 +371,8 @@ class BowlEv extends TurnEv {
       if (u < 0.55) ath.run(dt, 3.2, 0); else ath.blendTo(u < 0.8 ? POSES.bowlBack : POSES.bowlRel, dt, 12);
       World.camTo(V3(B.FX - 5.2, 1.4, B.LZ + 1.6), V3(B.FX, 0.6, B.LZ), 4, 40);
       if (u >= 1) {
-        s.ph = 'roll'; s.t = 0; this.holdBall(false); s.sim = new BowlSim(s.standing, s.inp.tz, s.inp.hook, s.inp.spd); s.acc = 0; s.crash = false;
+        s.jolt = !!(this.phys && this.pinIds); s.k = 0; s.pt = 0; s.quiet = 0; s.pdone = false;
+        s.ph = 'roll'; s.t = 0; this.holdBall(false); s.sim = new BowlSim(s.jolt ? [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] : s.standing, s.inp.tz, s.inp.hook, s.inp.spd); s.acc = 0; s.crash = false;
         s.steerOut = []; s.steerSent = 0; this.mx = null; this.mt = 0; s.mx0 = null;
         if (owned && p.cpu) s.sim.ctrl = this.botCtrl(s.bot || this.botBall(p, s.standing));
         else if (owned) s.sim.ctrl = sim => {
@@ -340,7 +388,8 @@ class BowlEv extends TurnEv {
     } else if (s.ph === 'roll') {
       ath.blendTo(POSES.bowlFollow, dt, 4);
       const sim = s.sim; s.acc += dt;
-      while (s.acc >= 1 / 240 && !sim.done) { sim.step(1 / 240); s.acc -= 1 / 240; }
+      if (s.jolt) this.joltRoll(s);
+      else while (s.acc >= 1 / 240 && !sim.done) { sim.step(1 / 240); s.acc -= 1 / 240; }
       // the bowler streams their steering to everyone else 10 times a second
       if (owned && s.steerOut.length > s.steerSent && (s.t - (s.lastSend || 0) > 0.1 || sim.b.x > BW.HEAD - 0.3)) { s.lastSend = s.t; this.ctx.send({ t: 'ex', k: 'steer', pid: p.id, b: s.rolls.length, ev: s.steerOut.slice(s.steerSent) }); s.steerSent = s.steerOut.length; }
       const b = sim.b;
@@ -348,7 +397,7 @@ class BowlEv extends TurnEv {
       this.ball.position.set(b.x, b.gut ? 0.06 : 0.11 + B.BR, b.z);
       this.ball.rotation.z -= Math.sqrt(b.vx * b.vx + b.vz * b.vz) * dt / B.BR;
       if (sim.hit && !s.crash) { s.crash = true; Audio2.clank(); Audio2.thud(); World.excite(0.6); }
-      sim.p.forEach((q, i) => {
+      if (!s.jolt) sim.p.forEach((q, i) => {
         const m = this.pins[i]; if (q.st === 3) return;
         if (q.st === 2) { m.visible = false; return; }
         m.position.set(q.x, 0.11, q.z);
@@ -360,8 +409,8 @@ class BowlEv extends TurnEv {
       });
       if (b.x < B.HEAD - 3.2) World.camTo(V3(b.x - 3.2, 0.85, B.LZ + 0.25), V3(b.x + 7, 0.2, B.LZ), 5, 38);
       else World.camTo(V3(B.HEAD - 1.9, 1.15, B.LZ + 0.62), V3(B.HEAD + 0.35, 0.15, B.LZ), 3.5, 40);
-      if (sim.done) {
-        if (owned && !s.resSent) { s.resSent = true; this.ctx.send({ t: 'ex', k: 'bres', pid: p.id, b: s.rolls.length, mask: sim.standing().join('') }); }
+      if (s.jolt ? s.pdone : sim.done) {
+        if (owned && !s.resSent) { s.resSent = true; const mask = s.jolt ? s.standing.map((v, i) => v && this.pinUp(i) ? 1 : 0) : sim.standing(); this.ctx.send({ t: 'ex', k: 'bres', pid: p.id, b: s.rolls.length, mask: mask.join('') }); }
         if (s.res) this.showResult(s);
         else if (sim.t > 9.5 + s.t * 0) { }
       }
@@ -387,8 +436,14 @@ class BowlEv extends TurnEv {
     const m = s.res, after = m.mask.split('').map(Number);
     const n = s.standing.reduce((a, b) => a + b, 0) - after.reduce((a, b) => a + b, 0);
     // snap to the official pinfall (only matters if a device's physics drifted)
-    if (s.sim) s.sim.p.forEach((q, i) => { if (after[i] && q.st !== 0) { const m2 = this.pins[i]; m2.visible = true; m2.position.set(BW.PINS[i][0], 0.11, BW.PINS[i][1]); m2.rotation.set(0, 0, 0); m2.inner.rotation.set(0, 0, 0); m2.inner.position.y = 0; } });
-    this.pins.forEach((m2, i) => { if (!after[i] && m2.visible && (!s.sim || s.sim.p[i].st === 0)) { m2.inner.rotation.z = -Math.PI / 2; m2.inner.position.y = 0.05; } });
+    if (s.jolt && this.phys) this.pins.forEach((m2, i) => {
+      if (!s.standing[i]) return;
+      const up = this.pinUp(i), id = this.pinIds[i];
+      if (after[i] && !up) { this.phys.place(id, BW.PINS[i][0], 0.11, BW.PINS[i][1]); this.phys.read(id, m2.position, m2.quaternion); m2.visible = true; }
+      else if (!after[i] && up) { const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), -Math.PI / 2); this.phys.place(id, this._pv.x, 0.17, this._pv.z, q); this.phys.read(id, m2.position, m2.quaternion); }
+    });
+    else if (s.sim) s.sim.p.forEach((q, i) => { if (after[i] && q.st !== 0) { const m2 = this.pins[i]; m2.visible = true; m2.position.set(BW.PINS[i][0], 0.11, BW.PINS[i][1]); m2.rotation.set(0, 0, 0); m2.inner.rotation.set(0, 0, 0); m2.inner.position.y = 0; } });
+    if (!s.jolt) this.pins.forEach((m2, i) => { if (!after[i] && m2.visible && (!s.sim || s.sim.p[i].st === 0)) { m2.inner.rotation.z = -Math.PI / 2; m2.inner.position.y = 0.05; } });
     s.rolls.push(n); s.after = after; s.ph = 'show'; s.t = 0; s.next = false; this.ball.visible = false; this.dots.visible = false;
     const first = s.rolls.length === 1 || (s.last && (s.rolls[s.rolls.length - 2] === 10 || bowlNext(s.rolls.slice(0, -1), true) === 'full'));
     const left = after.reduce((a, b) => a + b, 0);
@@ -424,7 +479,7 @@ class BowlEv extends TurnEv {
   packState() { const s = this.st; if (!s || !this.ctx.isOwner(s.p) || !['aim', 'spin', 'swing'].includes(s.ph)) return {}; return { [s.p.id]: [BW_PH.indexOf(s.ph), +s.u.toFixed(3), +s.tz.toFixed(3)] }; }
   applyState(id, a) { const s = this.st; if (!s || s.p.id !== id || this.ctx.isOwner(s.p) || !['aim', 'spin', 'swing'].includes(s.ph)) return; const ph = BW_PH[a[0]]; if (['aim', 'spin', 'swing'].includes(ph)) { if (ph !== s.ph) s.t = 0; s.ph = ph; s.u = a[1]; if (ph !== 'aim') s.tz = a[2]; } }
   replay() { return false; }
-  dispose() { super.dispose(); if (this.ball.parent) this.ball.parent.remove(this.ball); removeEventListener('keydown', this.onKey); removeEventListener('keyup', this.onKey); removeEventListener('pointermove', this.onMove); }
+  dispose() { if (this.phys) { try { this.phys.dispose(); } catch (e) { console.warn(e); } this.phys = null; } super.dispose(); if (this.ball.parent) this.ball.parent.remove(this.ball); removeEventListener('keydown', this.onKey); removeEventListener('keyup', this.onKey); removeEventListener('pointermove', this.onMove); }
 }
 
 EVENTS.bowling = { name: 'Bowling', icon: '🎳', desc: 'TAP to aim, ACTION on the power meter, then steer the rolling ball with the mouse or A / D. 5 frames.', make: (p, s, c) => new BowlEv(p, s, c), order: 'desc', unit: 'pins', fmt: v => v + ' pins',
