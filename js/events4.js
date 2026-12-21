@@ -72,9 +72,9 @@ const PIN_PROF = [[0, 0], [0.026, 0], [0.042, 0.03], [0.056, 0.085], [0.0605, 0.
 function makePin() {
   const outer = new THREE.Group(), inner = new THREE.Group();
   const prof = PIN_PROF.map(p => new THREE.Vector2(p[0], p[1]));
-  const body = new THREE.Mesh(new THREE.LatheGeometry(prof, 18), new THREE.MeshStandardMaterial({ color: 0xf8f6f0, roughness: 0.25 }));
+  const body = new THREE.Mesh(new THREE.LatheGeometry(prof, 18), World.toon({ color: 0xf8f6f0 }));
   body.castShadow = true; inner.add(body);
-  const red = new THREE.MeshStandardMaterial({ color: 0xd01818, roughness: 0.3 });
+  const red = World.toon({ color: 0xd01818 });
   [0.262, 0.284].forEach(y => { const r = new THREE.Mesh(new THREE.CylinderGeometry(0.0236, 0.0236, 0.009, 14), red); r.position.y = y; inner.add(r); });
   outer.add(inner); outer.inner = inner; return outer;
 }
@@ -245,7 +245,7 @@ class BowlEv extends TurnEv {
       if (s.k % 8) continue;
       // listen for the crash, then wait for everything to stop moving
       let moving = false;
-      this.pinIds.forEach(id => { if (!ph.added(id)) return; const [v, w] = ph.speed(id); if (v > 0.35 && !s.crash && b.x > BW.HEAD - 0.5) { s.crash = true; Audio2.clank(); Audio2.thud(); World.excite(0.6); } if (v > 0.05 || w > 0.6) moving = true; });
+      this.pinIds.forEach(id => { if (!ph.added(id)) return; const [v, w] = ph.speed(id); if (v > 0.35 && !s.crash && b.x > BW.HEAD - 0.5) { s.crash = true; Audio2.clank(); Audio2.thud(); World.excite(0.6); World.shake(0.16); } if (v > 0.05 || w > 0.6) moving = true; });
       if ((b.gone || b.x > BW.PIT) && !moving) s.quiet += 8 * h; else s.quiet = 0;
       if (s.quiet > 0.5 || s.pt > 8) s.pdone = true;
     }
@@ -396,7 +396,7 @@ class BowlEv extends TurnEv {
       this.ball.visible = !b.gone || b.x < B.PIT + 0.3;
       this.ball.position.set(b.x, b.gut ? 0.06 : 0.11 + B.BR, b.z);
       this.ball.rotation.z -= Math.sqrt(b.vx * b.vx + b.vz * b.vz) * dt / B.BR;
-      if (sim.hit && !s.crash) { s.crash = true; Audio2.clank(); Audio2.thud(); World.excite(0.6); }
+      if (sim.hit && !s.crash) { s.crash = true; Audio2.clank(); Audio2.thud(); World.excite(0.6); World.shake(0.16); }
       if (!s.jolt) sim.p.forEach((q, i) => {
         const m = this.pins[i]; if (q.st === 3) return;
         if (q.st === 2) { m.visible = false; return; }
@@ -432,6 +432,8 @@ class BowlEv extends TurnEv {
       else { c.meterShow(false); c.status(s.ph === 'show' && s.msg ? s.msg : 'Rolling…'); }
     }
   }
+  /* confetti and sparks over the pin deck for a strike (k=1) or spare */
+  party(k) { const p = { x: BW.PINS[4][0], z: BW.PINS[4][1] }; World.vfx.confetti(p.x - 1.7, 0.7, p.z, Math.round(220 * k), 2 + k * 1.2); World.vfx.sparks(p.x, 0.6, p.z, Math.round(60 * k), [1, 0.85, 0.35], 5); }
   showResult(s) {
     const m = s.res, after = m.mask.split('').map(Number);
     const n = s.standing.reduce((a, b) => a + b, 0) - after.reduce((a, b) => a + b, 0);
@@ -448,8 +450,8 @@ class BowlEv extends TurnEv {
     const first = s.rolls.length === 1 || (s.last && (s.rolls[s.rolls.length - 2] === 10 || bowlNext(s.rolls.slice(0, -1), true) === 'full'));
     const left = after.reduce((a, b) => a + b, 0);
     let msg, cls = 'gold', mood = 1;
-    if (first && n === 10) { msg = 'STRIKE!'; Audio2.cheer(1.4); World.excite(1); }
-    else if (!first && left === 0) { msg = 'SPARE!'; Audio2.cheer(1.0); World.excite(0.8); }
+    if (first && n === 10) { msg = 'STRIKE!'; Audio2.cheer(1.4); World.excite(1); this.party(1); }
+    else if (!first && left === 0) { msg = 'SPARE!'; Audio2.cheer(1.0); World.excite(0.8); this.party(0.5); }
     else if (n === 0) { msg = s.sim && s.sim.b.gut ? 'GUTTER BALL' : 'MISS'; cls = 'red'; mood = -1; Audio2.ooh(); }
     else if (first && left >= 2 && this.split(after)) { msg = 'SPLIT! ' + n; cls = 'red'; mood = 0; Audio2.ooh(); }
     else { msg = n + (n === 1 ? ' PIN' : ' PINS'); cls = 'small'; mood = 0; }

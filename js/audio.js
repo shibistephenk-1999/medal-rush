@@ -56,6 +56,7 @@ window.Audio2 = (() => {
     cheer(n = 1) { burst(2.2 * n, 1400, 0.5, 0.35 * n, 'bandpass'); burst(1.6 * n, 900, 0.7, 0.25 * n, 'bandpass', 0.05); },
     ooh() { tone(330, 0.9, 'sawtooth', 0.04, 0, 0.7); burst(1.0, 500, 1.5, 0.2, 'bandpass'); },
     thud() { tone(70, 0.3, 'sine', 0.5, 0, 0.6); burst(0.25, 300, 0.7, 0.4); },
+    boom(dist = 40) { const g = Math.max(0.08, Math.min(0.5, 14 / (dist + 10))); tone(55, 0.9, 'sine', g, 0, 0.5); burst(0.6, 600, 0.6, g * 0.8); [0.25, 0.4, 0.55, 0.7].forEach(t => burst(0.05, 3000 + Math.random() * 2000, 1, g * 0.35, 'highpass', t + Math.random() * 0.1)); },
     bell() { [0, 0.42, 0.84].forEach(t => { tone(1180, 1.1, 'triangle', 0.3, t, 0.995); tone(2370, 0.7, 'sine', 0.12, t); tone(590, 1.2, 'sine', 0.18, t); }); },
     punch() { tone(110 + Math.random() * 50, 0.12, 'sine', 0.45, 0, 0.5); burst(0.08, 900 + Math.random() * 600, 0.8, 0.35); },
     clank() { tone(220, 0.6, 'triangle', 0.25, 0, 0.98); tone(447, 0.4, 'triangle', 0.12); burst(0.3, 2500, 1, 0.3, 'highpass'); tone(60, 0.4, 'sine', 0.5, 0, 0.6); },

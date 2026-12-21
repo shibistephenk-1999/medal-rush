@@ -235,9 +235,15 @@ function ceremony(top) {
     { d: 3.0, fov: [50, 40], p0: V3(P.x + 10, 12, P.z - 22), p1: V3(P.x + 2, 3.2, P.z - 9), l0: V3(P.x, 0.5, P.z), l1: V3(P.x, 1.4, P.z) }];
   [2, 1, 0].forEach(i => { const pid = top[i], a = G.athletes.get(pid), s = G.sess.parts.find(q => q.id === pid); if (!a || !s) return;
     shots.push({ d: 1.9, fov: 26, p0: V3(P.x + xs[i] + 0.6, hs[i] + 1.3, P.z - 3.4), p1: V3(P.x + xs[i] + 0.3, hs[i] + 1.4, P.z - 2.9), l0: V3(P.x + xs[i], hs[i] + 1.35, P.z), l1: V3(P.x + xs[i], hs[i] + 1.4, P.z),
-      on: () => { TV.lower(pFlag(s), s.name, names[i] + ' MEDAL · ' + pCode(s)); if (i === 0) { World.conf.burst(P.x, 6, P.z, 4); World.whiteFlash(0.3); } } }); });
+      on: () => { TV.lower(pFlag(s), s.name, names[i] + ' MEDAL · ' + pCode(s)); if (i === 0) { World.conf.burst(P.x, 6, P.z, 4); World.whiteFlash(0.3); cerFx(); } } }); });
   G.cer.cine = true;
-  Cine.play(shots, () => { G.cer && (G.cer.cine = false); TV.hideLower(); });
+  Cine.play(shots, () => { G.cer && (G.cer.cine = false); TV.hideLower(); cerFx(); });
+}
+/* podium pyro: fountains either side, rockets over the infield, confetti. Once per ceremony (the gold shot, or the end of a skipped film) */
+function cerFx() {
+  if (!G.cer || G.cer.fx) return; G.cer.fx = true; const P = SITES.pod;
+  World.vfx.show(P.x, P.z + 10, 9, 26, 4, 7); World.vfx.confetti(P.x, 1.2, P.z, 200, 7);
+  World.vfx.fountain(P.x - 2.6, 0.1, P.z + 0.6, 3.5); World.vfx.fountain(P.x + 2.6, 0.1, P.z + 0.6, 3.5); World.shake(0.12);
 }
 function onFinal() {
   if (!G.sess || G.sess.final) return;
@@ -609,11 +615,12 @@ function tick() {
   if (G.cer) {
     G.cer.t += dt; const P = SITES.pod;
     G.cer.top.forEach((pid, i) => { const a = G.athletes.get(pid); if (a) { a.blendTo(i === 0 || Math.sin(G.cer.t * 2 + i) > 0 ? POSES.cheer : POSES.stand, dt, 3); } });
-    if (G.cer.t < 0.1 && !G.cer.cine) World.conf.burst(P.x, 6, P.z, 4);
+    if (G.cer.t < 0.1 && !G.cer.cine) { World.conf.burst(P.x, 6, P.z, 4); cerFx(); }
     const ang = Math.sin(G.cer.t * 0.25) * 0.5;
     World.camTo(V3(P.x - 1.6 + Math.sin(ang) * 10, 2.0, P.z - Math.cos(ang) * 10), V3(P.x - 1.6, 1.25, P.z), 1.2, 40);
     if (G.screen === 'results' && $('resNext').classList.contains('hidden') === false && !G.cer.cine && G.cer.t > 1) $('resNext').classList.add('pulse');
     if (G.cer.t > 6 && Math.random() < dt * 0.15) World.conf.burst(P.x, 7, P.z, 4);
+    if (G.cer.t > 4 && Math.random() < dt * 0.5) World.vfx.firework(P.x + (Math.random() - 0.5) * 26, P.z + 8 + Math.random() * 5, 6 + Math.random() * 3);
     if (G.screen !== 'results') G.cer = null;
   }
   // replicate my athletes' state ~10x per second when online

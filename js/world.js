@@ -62,6 +62,36 @@ const World = (() => {
     g.globalAlpha = 1;
   }
   const rnd = (a, b) => a + Math.random() * (b - a);
+  /* FastNoiseLite helpers (js/lib/fastnoiselite.js). tileN blends the four wrapped copies so a texture repeats without seams */
+  const HAS_FNL = typeof FastNoiseLite === 'function';
+  function FN(seed, freq, oct = 1, type = 'OpenSimplex2') {
+    if (!HAS_FNL) return { GetNoise: (x, y) => Math.sin(x * freq * 6.1 + seed) * Math.cos(y * freq * 5.3 - seed) };
+    const n = new FastNoiseLite(seed); n.SetNoiseType(FastNoiseLite.NoiseType[type]); n.SetFrequency(freq);
+    if (oct > 1) { n.SetFractalType(FastNoiseLite.FractalType.FBm); n.SetFractalOctaves(oct); }
+    return n;
+  }
+  function tileN(n, x, y, w, h) {
+    const u = x / w, v = y / h;
+    return (n.GetNoise(x, y) * (1 - u) + n.GetNoise(x - w, y) * u) * (1 - v) + (n.GetNoise(x, y - h) * (1 - u) + n.GetNoise(x - w, y - h) * u) * v;
+  }
+  /* smooth noise is sampled on a coarse wrapped grid and interpolated: same look, a fraction of the cost */
+  function gridN(n, w, h, step) {
+    const gw = Math.ceil(w / step), gh = Math.ceil(h / step), G = new Float32Array(gw * gh);
+    for (let j = 0; j < gh; j++) for (let i = 0; i < gw; i++) G[j * gw + i] = tileN(n, i * step, j * step, w, h);
+    return (x, y) => {
+      const fx = x / step, fy = y / step, i0 = Math.floor(fx), j0 = Math.floor(fy), u = fx - i0, v = fy - j0;
+      const i1 = (i0 + 1) % gw, j1 = (j0 + 1) % gh, a = i0 % gw, b = j0 % gh;
+      return (G[b * gw + a] * (1 - u) + G[b * gw + i1] * u) * (1 - v) + (G[j1 * gw + a] * (1 - u) + G[j1 * gw + i1] * u) * v;
+    };
+  }
+  /* paint a canvas pixel by pixel: fn(x, y) -> [r, g, b] */
+  function pix(g, w, h, fn) {
+    const id = g.createImageData(w, h), d = id.data;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const c = fn(x, y), i = (y * w + x) * 4; d[i] = c[0]; d[i + 1] = c[1]; d[i + 2] = c[2]; d[i + 3] = 255; }
+    g.putImageData(id, 0, 0);
+  }
+  const mixc = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+  const sat01 = v => v < 0 ? 0 : v > 1 ? 1 : v;
 
   /* loop samples: a stadium-shaped loop. point at radius r = c + n*r */
   function loopSamples(Ls, nS, nC) {
@@ -120,9 +150,9 @@ const World = (() => {
   const SUN = new THREE.Vector3(-0.42, 0.5, -0.76).normalize();
   const skyMat = new THREE.ShaderMaterial({
     side: THREE.BackSide, depthWrite: false, fog: false,
-    uniforms: { sunDir: { value: SUN }, uLin: { value: 0 } },
+    uniforms: { sunDir: { value: SUN }, uLin: { value: 0 }, tCl: { value: null }, uT: { value: 0 } },
     vertexShader: `varying vec3 vD; void main(){ vD = position; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0);} `,
-    fragmentShader: `varying vec3 vD; uniform vec3 sunDir; uniform float uLin;
+    fragmentShader: `varying vec3 vD; uniform vec3 sunDir; uniform float uLin; uniform sampler2D tCl; uniform float uT;
       float h(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
       float n2(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.0-2.0*f);return mix(mix(h(i),h(i+vec2(1,0)),f.x),mix(h(i+vec2(0,1)),h(i+vec2(1,1)),f.x),f.y);}
       void main(){ vec3 d=normalize(vD); float y=d.y;
@@ -131,11 +161,23 @@ const World = (() => {
         if(y<0.0) c=mix(hor,vec3(0.55,0.5,0.45),smoothstep(0.0,-0.2,y));
         float s=max(dot(d,sunDir),0.0);
         c+=vec3(1.0,0.75,0.45)*pow(s,8.0)*0.35+vec3(1.0,0.9,0.7)*pow(s,600.0)*3.0;
-        vec2 cp=d.xz/max(y+0.12,0.08)*2.0; float cl=n2(cp)*0.6+n2(cp*2.3)*0.3+n2(cp*5.1)*0.1;
-        cl=smoothstep(0.55,0.85,cl)*smoothstep(0.02,0.25,y)*0.75;
+        vec2 cp=d.xz/max(y+0.12,0.08)*2.0;
+        float cl=texture2D(tCl,cp*0.11+vec2(uT*0.006,uT*0.002)).r*0.72+texture2D(tCl,cp*0.37-vec2(uT*0.011,0.0)).r*0.28;
+        float sh=texture2D(tCl,cp*0.11+vec2(uT*0.006,uT*0.002)+sunDir.xz*0.02).r;
+        cl=smoothstep(0.5,0.78,cl)*smoothstep(0.02,0.25,y)*0.85;
+        c=mix(c,c*0.92,smoothstep(0.55,0.8,sh)*cl);
         c=mix(c,mix(vec3(1.0,0.93,0.85),vec3(1.0,0.8,0.6),pow(s,3.0)),cl);
         gl_FragColor=vec4(mix(c,pow(c,vec3(2.2))*1.25,uLin),1.0); }`
   });
+  {
+    // cloud field: domain-warped FBM, tiles seamlessly, sampled twice in the sky shader at different scales
+    const S = 256, n = FN(7, 1 / 48, 5), wq = FN(8, 1 / 90, 2);
+    const t = ctex(S, S, (g, w, h) => {
+      const wx = gridN(wq, w, h, 8), wy = gridN(FN(9, 1 / 90, 2), w, h, 8), base = gridN(n, w, h, 2);
+      pix(g, w, h, (x, y) => { const v = sat01(base((x + wx(x, y) * 18 + w) % w, (y + wy(x, y) * 18 + h) % h) * 0.75 + 0.5) * 255; return [v, v, v]; });
+    }, 1, 1, false);
+    t.minFilter = THREE.LinearMipmapLinearFilter; skyMat.uniforms.tCl.value = t;
+  }
   const sky = new THREE.Mesh(new THREE.SphereGeometry(1200, 32, 16), skyMat);
   sky.frustumCulled = false; scene.add(sky);
   // environment map: a painted equirectangular sky/ground (robust, cheap)
@@ -163,13 +205,22 @@ const World = (() => {
 
   /* ---------- materials ---------- */
   const trackTex = ctex(256, 256, (g, w, h) => {
-    g.fillStyle = '#b5482f'; g.fillRect(0, 0, w, h);
-    noise(g, w, h, 9000, ['#7d2a19', '#d9664a', '#8f3320', '#c95a3d'], 0.5, 2);
+    const bl = gridN(FN(21, 1 / 34, 3), w, h, 4), gr = FN(22, 1 / 2.2, 1);
+    pix(g, w, h, (x, y) => {
+      const b = bl(x, y), k = 1 + b * 0.09 + gr.GetNoise(x, y) * 0.07 + (Math.random() - 0.5) * 0.08;
+      return [181 * k, 72 * k * (1 - b * 0.04), 47 * k];
+    });
+    noise(g, w, h, 5000, ['#7d2a19', '#e07052', '#8f3320', '#c95a3d'], 0.45, 1);
   }, 1, 1);
   const trackMat = new THREE.MeshStandardMaterial({ map: trackTex, roughness: 0.92, metalness: 0 });
   const grassTex = ctex(512, 512, (g, w, h) => {
-    for (let i = 0; i < 8; i++) { g.fillStyle = i % 2 ? '#3f7a2c' : '#4b8a34'; g.fillRect(i * w / 8, 0, w / 8, h); }
-    noise(g, w, h, 26000, ['#2e5e1f', '#5c9c42', '#3a6f28', '#6aa84d'], 0.35, 2);
+    const pa = gridN(FN(31, 1 / 95, 4), w, h, 8), cl = FN(32, 1 / 6, 2), dk = [44, 92, 30], lt = [96, 160, 66], dry = [150, 150, 72];
+    pix(g, w, h, (x, y) => {
+      const p = pa(x, y), c = cl.GetNoise(x, y);
+      const stripe = ((x / (w / 8)) | 0) % 2 ? 0.1 : -0.06;
+      let col = mixc(dk, lt, sat01(0.5 + stripe + p * 0.3 + c * 0.14 + (Math.random() - 0.5) * 0.1));
+      return mixc(col, dry, sat01((p - 0.42) * 1.6) * 0.55);
+    });
   }, 1, 1);
   grassTex.repeat.set(1 / 64, 1 / 64);
   const grassMat = new THREE.MeshStandardMaterial({ map: grassTex, roughness: 0.95 });
@@ -178,7 +229,7 @@ const World = (() => {
   const concrete = new THREE.MeshStandardMaterial({ color: 0x55534f, roughness: 0.95 });
 
   /* ---------- ground ---------- */
-  const apronTex = ctex(256, 256, (g, w, h) => { g.fillStyle = '#2f5d2a'; g.fillRect(0, 0, w, h); noise(g, w, h, 8000, ['#244a20', '#3b6e33'], 0.4, 2); }, 60, 60);
+  const apronTex = ctex(256, 256, (g, w, h) => { const n = gridN(FN(41, 1 / 40, 3), w, h, 4); pix(g, w, h, (x, y) => { const k = 1 + n(x, y) * 0.18 + (Math.random() - 0.5) * 0.12; return [47 * k, 93 * k, 42 * k]; }); }, 60, 60);
   const ground = new THREE.Mesh(new THREE.PlaneGeometry(600, 600), new THREE.MeshStandardMaterial({ map: apronTex, roughness: 0.96 }));
   ground.rotation.x = -Math.PI / 2; ground.position.y = -0.02; ground.receiveShadow = true; scene.add(ground);
 
@@ -391,6 +442,8 @@ const World = (() => {
   }
   /* ---------- crowd ---------- */
   const crowdU = { uTime: { value: 0 }, uExcite: { value: 0.2 }, uWave: { value: 0 } };
+  /* wind: a gusty strength from FastNoiseLite, shared by every flag */
+  const wind = { uTime: { value: 0 }, uWind: { value: 0.4 }, n: FN(51, 0.08, 3) };
   let crowdIM = null, crowdN = 0;
   {
     const parts = [];
@@ -449,9 +502,14 @@ const World = (() => {
     const aData = new Float32Array(N * 2);
     const d = new THREE.Object3D(); const col = new THREE.Color();
     const shirts = [0xd62828, 0xf77f00, 0xfcbf49, 0x1d3557, 0x457b9d, 0xffffff, 0x2a9d8f, 0x6a4c93, 0x111111, 0xe9c46a, 0xef476f, 0x06d6a0, 0x118ab2, 0x8d99ae, 0xffd166];
+    // supporters sit together: a slow noise field picks each block's team colour, a second one decides who wears it
+    const teamN = FN(71, 0.035, 1, 'Cellular'), wearN = FN(72, 0.09, 2);
+    if (HAS_FNL) teamN.SetCellularReturnType(FastNoiseLite.CellularReturnType.CellValue);
     for (let i = 0; i < N; i++) {
-      const s = seats[i]; d.position.set(s[0], s[1], s[2]); d.rotation.set(0, s[3], 0); const sc = 0.92 + Math.random() * 0.16; d.scale.set(sc, sc, sc); d.updateMatrix();
-      im.setMatrixAt(i, d.matrix); col.setHex(shirts[(Math.random() * shirts.length) | 0]); col.multiplyScalar(0.75 + Math.random() * 0.3); im.setColorAt(i, col);
+      const s = seats[i]; d.position.set(s[0], s[1], s[2]); d.rotation.set(0, s[3], 0);
+      const sc = 0.9 + Math.random() * 0.18, wide = 0.92 + Math.random() * 0.2; d.scale.set(sc * wide, sc * (0.92 + Math.random() * 0.16), sc); d.updateMatrix();
+      const team = shirts[Math.floor((teamN.GetNoise(s[0], s[2] + s[1] * 3) * 0.5 + 0.5) * shirts.length) % shirts.length];
+      im.setMatrixAt(i, d.matrix); col.setHex(wearN.GetNoise(s[0], s[2] + s[1] * 3) > -0.1 && Math.random() < 0.8 ? team : shirts[(Math.random() * shirts.length) | 0]); col.multiplyScalar(0.75 + Math.random() * 0.3); im.setColorAt(i, col);
       aData[i * 2] = Math.random(); aData[i * 2 + 1] = Math.atan2(s[2], s[0]);
     }
     geo.setAttribute('aData', new THREE.InstancedBufferAttribute(aData, 2));
@@ -486,6 +544,95 @@ const World = (() => {
     };
   })();
 
+  /* ---------- effects: fireworks, confetti pops, sparks (one Points draw each, CPU-updated, idle when empty) ---------- */
+  const fx = (() => {
+    const mk = (N, additive) => {
+      const g = new THREE.BufferGeometry(), P = new Float32Array(N * 3), C = new Float32Array(N * 4), Z = new Float32Array(N);
+      for (let i = 0; i < N; i++) P[i * 3 + 1] = -500;
+      g.setAttribute('position', new THREE.BufferAttribute(P, 3)); g.setAttribute('aC', new THREE.BufferAttribute(C, 4)); g.setAttribute('aS', new THREE.BufferAttribute(Z, 1));
+      const m = new THREE.ShaderMaterial({
+        transparent: true, depthWrite: false, blending: THREE.NormalBlending, uniforms: { uPx: { value: innerHeight }, uLin: skyMat.uniforms.uLin },
+        vertexShader: `attribute vec4 aC; attribute float aS; uniform float uPx; uniform float uLin; varying vec4 vC; void main(){ vC=vec4(mix(aC.rgb, pow(aC.rgb, vec3(2.2)), uLin), aC.a); vec4 mv=modelViewMatrix*vec4(position,1.0); gl_PointSize=min(aS*uPx*0.9/max(0.1,-mv.z), uPx*0.03); gl_Position=projectionMatrix*mv; }`,
+        fragmentShader: additive
+          ? `varying vec4 vC; void main(){ float r=length(gl_PointCoord-0.5); if(r>0.5) discard; float core=smoothstep(0.32,0.0,r); gl_FragColor=vec4(mix(vC.rgb*1.25, vec3(1.0,1.0,0.92), core*0.55), smoothstep(0.5,0.3,r)*vC.a); }`
+          : `varying vec4 vC; void main(){ vec2 d=abs(gl_PointCoord-0.5); if(max(d.x,d.y*1.6)>0.5) discard; gl_FragColor=vec4(vC.rgb, vC.a); }`
+      });
+      const pts = new THREE.Points(g, m); pts.frustumCulled = false; scene.add(pts);
+      // per particle: vx vy vz life max drag grav flutter kind
+      return { N, P, C, Z, g, m, V: new Float32Array(N * 9), live: 0, next: 0 };
+    };
+    const sp = mk(2400, true), cf = mk(1200, false);
+    const PAL = [[1, 0.83, 0.3], [1, 0.3, 0.42], [0.3, 0.83, 1], [0.49, 1, 0.42], [1, 1, 1], [0.78, 0.49, 1], [1, 0.55, 0.2]];
+    const rockets = [], gerbs = [];
+    function emit(S, x, y, z, vx, vy, vz, life, col, size, drag, grav, flut = 0, kind = 0) {
+      const i = S.next; S.next = (S.next + 1) % S.N; const v = S.V, o = i * 9;
+      S.P[i * 3] = x; S.P[i * 3 + 1] = y; S.P[i * 3 + 2] = z; v[o] = vx; v[o + 1] = vy; v[o + 2] = vz; v[o + 3] = life; v[o + 4] = life; v[o + 5] = drag; v[o + 6] = grav; v[o + 7] = flut; v[o + 8] = kind;
+      S.C[i * 4] = col[0]; S.C[i * 4 + 1] = col[1]; S.C[i * 4 + 2] = col[2]; S.C[i * 4 + 3] = 1; S.Z[i] = size; S.live = Math.max(S.live, life + 0.1);
+    }
+    function burst(x, y, z, col, n = 220, spd = 11) {
+      const c2 = PAL[(Math.random() * PAL.length) | 0];
+      for (let i = 0; i < n; i++) {
+        const u = Math.random() * 2 - 1, a = Math.random() * Math.PI * 2, r = Math.sqrt(1 - u * u), s = spd * (0.75 + Math.random() * 0.3);
+        emit(sp, x, y, z, Math.cos(a) * r * s, u * s, Math.sin(a) * r * s, 1.4 + Math.random() * 0.9, i % 3 ? col : c2, 0.55, 1.5, 4.5, 0, 1);
+      }
+      window.Audio2 && Audio2.boom && Audio2.boom(Math.hypot(x - camera.position.x, z - camera.position.z));
+    }
+    return {
+      /* a rocket from the ground that bursts at height h */
+      firework(x, z, h = 26, delay = 0) { rockets.push({ x, y: 0.5, z, vy: Math.sqrt(2 * 9.8 * h) * 0.98, t: -delay, col: PAL[(Math.random() * PAL.length) | 0] }); sp.live = Math.max(sp.live, 6); },
+      /* a volley of rockets around a point (the ceremony, a champion) */
+      show(x, z, n = 10, spread = 30, secs = 6, h = 20) { for (let i = 0; i < n; i++) this.firework(x + (Math.random() - 0.5) * spread, z + (Math.random() - 0.5) * spread * 0.25, h * (0.8 + Math.random() * 0.5), Math.random() * secs); },
+      confetti(x, y, z, n = 180, up = 7) {
+        for (let i = 0; i < n; i++) { const a = Math.random() * Math.PI * 2, r = Math.random() * 2.4; emit(cf, x, y, z, Math.cos(a) * r, up * (0.6 + Math.random() * 0.5), Math.sin(a) * r, 3.5 + Math.random() * 1.5, PAL[i % PAL.length], 0.09, 2.2, 3.2, 1.2 + Math.random(), 2); }
+      },
+      sparks(x, y, z, n = 40, col = [1, 0.85, 0.35], spd = 4) {
+        for (let i = 0; i < n; i++) { const u = Math.random() * 2 - 1, a = Math.random() * Math.PI * 2, r = Math.sqrt(1 - u * u), s = spd * (0.5 + Math.random() * 0.6); emit(sp, x, y, z, Math.cos(a) * r * s, Math.abs(u) * s + 1, Math.sin(a) * r * s, 0.35 + Math.random() * 0.35, col, 0.07, 2.5, 9, 0, 3); }
+      },
+      /* stage fountain of sparks (podium pyro) */
+      fountain(x, y, z, secs = 3) { gerbs.push({ x, y, z, t: secs, acc: 0 }); sp.live = Math.max(sp.live, secs + 1.2); },
+      clear() { gerbs.length = 0; [sp, cf].forEach(S => { for (let i = 0; i < S.N; i++) S.P[i * 3 + 1] = -500; S.live = 0; S.g.attributes.position.needsUpdate = true; }); rockets.length = 0; },
+      update(dt, tt) {
+        for (let k = gerbs.length - 1; k >= 0; k--) {
+          const q = gerbs[k]; q.t -= dt; q.acc += dt * 110;
+          while (q.acc >= 1) { q.acc--; const a = Math.random() * Math.PI * 2, r = Math.random() * 0.7; emit(sp, q.x, q.y, q.z, Math.cos(a) * r, 5.5 + Math.random() * 2.5, Math.sin(a) * r, 0.8 + Math.random() * 0.4, Math.random() < 0.3 ? [1, 1, 0.9] : [1, 0.78, 0.35], 0.13, 0.4, 7, 0, 3); }
+          if (q.t <= 0) gerbs.splice(k, 1);
+        }
+        for (let k = rockets.length - 1; k >= 0; k--) {
+          const r = rockets[k]; r.t += dt; if (r.t < 0) continue;
+          r.vy -= 9.8 * dt; r.y += r.vy * dt;
+          if (Math.random() < 0.9) emit(sp, r.x + (Math.random() - 0.5) * 0.1, r.y, r.z + (Math.random() - 0.5) * 0.1, (Math.random() - 0.5) * 0.6, -1, (Math.random() - 0.5) * 0.6, 0.5, [1, 0.75, 0.45], 0.3, 1, 2, 0, 0);
+          if (r.vy < 1.5) { burst(r.x, r.y, r.z, r.col); rockets.splice(k, 1); }
+        }
+        [sp, cf].forEach(S => {
+          if (S.live <= 0 && !rockets.length && !gerbs.length) return;
+          S.live -= dt; const P = S.P, V = S.V, C = S.C;
+          for (let i = 0; i < S.N; i++) {
+            const o = i * 9; if (V[o + 3] <= 0) continue;
+            V[o + 3] -= dt; if (V[o + 3] <= 0) { P[i * 3 + 1] = -500; continue; }
+            const dr = Math.exp(-V[o + 5] * dt), fl = V[o + 7];
+            V[o] *= dr; V[o + 1] = V[o + 1] * dr - V[o + 6] * dt; V[o + 2] *= dr;
+            P[i * 3] += (V[o] + (fl ? Math.sin(tt * 7 + i) * fl : 0)) * dt; P[i * 3 + 1] += V[o + 1] * dt; P[i * 3 + 2] += (V[o + 2] + (fl ? Math.cos(tt * 6 + i * 1.3) * fl : 0)) * dt;
+            if (P[i * 3 + 1] < 0.02) { P[i * 3 + 1] = 0.02; V[o] *= 0.3; V[o + 2] *= 0.3; V[o + 1] = 0; }
+            const lf = V[o + 3] / V[o + 4];
+            C[i * 4 + 3] = V[o + 8] === 1 ? lf * (0.75 + 0.25 * Math.sin(tt * 40 + i)) : V[o + 8] === 2 ? Math.min(1, lf * 3) : lf;
+          }
+          S.g.attributes.position.needsUpdate = true; S.g.attributes.aC.needsUpdate = true; S.g.attributes.aS.needsUpdate = true;
+        });
+      },
+      resize() { sp.m.uniforms.uPx.value = cf.m.uniforms.uPx.value = innerHeight; }
+    };
+  })();
+
+  /* ---------- toon look for characters and props: 3-step light ramp plus a darkened silhouette band ---------- */
+  const toonRamp = (() => { const d = new Uint8Array([48, 48, 48, 255, 92, 92, 92, 255, 128, 128, 128, 255]); const t = new THREE.DataTexture(d, 3, 1, THREE.RGBAFormat); t.minFilter = t.magFilter = THREE.NearestFilter; t.generateMipmaps = false; t.needsUpdate = true; return t; })();
+  const toonPatch = sh => {
+    sh.fragmentShader = sh.fragmentShader.replace('gl_FragColor = vec4( outgoingLight, diffuseColor.a );', `float nv = abs(dot(normal, normalize(vViewPosition)));
+      outgoingLight *= mix(0.42, 1.0, smoothstep(0.12, 0.34, nv));
+      outgoingLight += diffuseColor.rgb * 0.12;
+      gl_FragColor = vec4( outgoingLight, diffuseColor.a );`);
+  };
+  function toon(o) { const m = new THREE.MeshToonMaterial(Object.assign({ gradientMap: toonRamp }, o)); m.onBeforeCompile = toonPatch; m.customProgramCacheKey = () => 'mrtoon'; return m; }
+
   /* ---------- roof truss ring (white steel lattice hanging under the roof edge) ---------- */
   {
     const steel = new THREE.MeshStandardMaterial({ color: 0xf2f3f5, metalness: 0.5, roughness: 0.35 });
@@ -499,8 +646,17 @@ const World = (() => {
     segs.forEach((sg, i) => { d.position.copy(sg[0]); d.lookAt(sg[1]); d.scale.set(1, 1, sg[0].distanceTo(sg[1])); d.updateMatrix(); im.setMatrixAt(i, d.matrix); });
     scene.add(im);
     // hanging flags of many colours along the roof edge
-    const fg = new THREE.PlaneGeometry(1.1, 1.6); fg.translate(0, -0.8, 0);
-    const fl = new THREE.InstancedMesh(fg, new THREE.MeshStandardMaterial({ color: 0xffffff, side: THREE.DoubleSide, roughness: 0.8 }), Math.floor(n / 2));
+    const fg = new THREE.PlaneGeometry(1.1, 1.6, 4, 6); fg.translate(0, -0.8, 0);
+    const fm = new THREE.MeshStandardMaterial({ color: 0xffffff, side: THREE.DoubleSide, roughness: 0.8 });
+    fm.onBeforeCompile = sh => {
+      sh.uniforms.uTime = wind.uTime; sh.uniforms.uWind = wind.uWind;
+      sh.vertexShader = 'uniform float uTime;\nuniform float uWind;\n' + sh.vertexShader.replace('#include <begin_vertex>', `vec3 transformed = vec3(position);
+        float ph = instanceMatrix[3].x*0.37 + instanceMatrix[3].z*0.21; float k = clamp(-position.y/1.6, 0.0, 1.0);
+        float g = uWind*(0.6+0.4*sin(uTime*0.7+ph));
+        transformed.z += (sin(uTime*(3.0+g*4.0) + ph + position.y*3.0)*0.08 + g*0.55)*k*k;
+        transformed.y += g*0.18*k*k;`);
+    };
+    const fl = new THREE.InstancedMesh(fg, fm, Math.floor(n / 2));
     const cols = [0xd62828, 0x1d4ed8, 0xffd34d, 0x16a34a, 0xffffff, 0xf97316, 0x0891b2, 0x9333ea, 0x111111];
     for (let i = 0; i < fl.count; i++) { const sm = SB[i * 2]; d.position.set(sm.cx + sm.nx * (R + 0.6), yB - 0.1, sm.cz + sm.nz * (R + 0.6)); d.rotation.set(0, Math.atan2(sm.nx, sm.nz) + Math.PI / 2, 0); d.scale.set(1, 1, 1); d.updateMatrix(); fl.setMatrixAt(i, d.matrix); fl.setColorAt(i, new THREE.Color(cols[i % cols.length])); }
     scene.add(fl);
@@ -535,9 +691,9 @@ const World = (() => {
     const fg = new THREE.PlaneGeometry(1.2, 0.8, 6, 1); fg.translate(0.6, 1.9, 0);
     const m = new THREE.MeshLambertMaterial({ map: tex, side: THREE.DoubleSide });
     m.onBeforeCompile = sh => {
-      sh.uniforms.uTime = wavU.uTime;
-      sh.vertexShader = 'attribute float aF;\nuniform float uTime;\n' + sh.vertexShader
-        .replace('#include <begin_vertex>', `vec3 transformed = vec3(position); float k=max(0.0,position.x)/1.2; transformed.z += sin(uTime*6.0 + position.x*4.0 + aF*31.0)*0.18*k; transformed.y += sin(uTime*2.0+aF*9.0)*0.15;`)
+      sh.uniforms.uTime = wavU.uTime; sh.uniforms.uWind = wind.uWind;
+      sh.vertexShader = 'attribute float aF;\nuniform float uTime;\nuniform float uWind;\n' + sh.vertexShader
+        .replace('#include <begin_vertex>', `vec3 transformed = vec3(position); float k=max(0.0,position.x)/1.2; float g=0.6+uWind*0.9; transformed.z += sin(uTime*(4.5+uWind*3.0) + position.x*4.0 + aF*31.0)*0.18*k*g; transformed.y += sin(uTime*2.0+aF*9.0)*0.15;`)
         .replace('#include <uv_vertex>', `#include <uv_vertex>\n#ifdef USE_UV\n vUv = vec2((floor(aF*8.0)+uv.x)/8.0, uv.y);\n#endif`);
     };
     const im = new THREE.InstancedMesh(fg, m, N); const d = new THREE.Object3D(); const aF = new Float32Array(N);
@@ -556,6 +712,8 @@ const World = (() => {
   /* hard cut used by the cinematic director */
   function setCam(pos, look, fov) { rig.pos.copy(pos); rig.look.copy(look); rig.cpos.copy(pos); rig.clook.copy(look); if (fov) { rig.fov = fov; camera.fov = fov; camera.updateProjectionMatrix(); } }
 
+  const shakeN = FN(61, 1, 1); let trauma = 0;
+  function shake(v) { trauma = Math.min(1, trauma + v); }
   const crowd = { target: 0.2, wave: 0, waveT: 0 };
   function excite(v, hold = 0) { crowd.target = Math.max(crowd.target, v); crowdU.uExcite.value = Math.max(crowdU.uExcite.value, v * 0.8); }
   function mexicanWave(sec = 10) { crowd.waveT = sec; }
@@ -646,6 +804,7 @@ const World = (() => {
   function resize() {
     renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
     if (composer) { const sz = renderer.getDrawingBufferSize(new THREE.Vector2()); composer.setSize(innerWidth, innerHeight); bloom && bloom.setSize(sz.x / 2, sz.y / 2); }
+    fx.resize();
   }
   window.addEventListener('resize', resize);
 
@@ -674,6 +833,11 @@ const World = (() => {
     rig.cpos.lerp(rig.pos, a); rig.clook.lerp(rig.look, a);
     camera.position.copy(rig.cpos); camera.lookAt(rig.clook);
     if (rig.roll) camera.rotateZ(rig.roll);
+    if (trauma > 0.001) {
+      const s = trauma * trauma, f = t * 22;
+      camera.rotateX(shakeN.GetNoise(f, 0) * 0.035 * s); camera.rotateY(shakeN.GetNoise(0, f) * 0.035 * s); camera.rotateZ(shakeN.GetNoise(f, f + 50) * 0.05 * s);
+      trauma = Math.max(0, trauma - dt * 1.6);
+    }
     if (Math.abs(camera.fov - rig.fov) > 0.05) { camera.fov += (rig.fov - camera.fov) * a; camera.updateProjectionMatrix(); }
     sky.position.copy(camera.position);
     // shadow follows focus
@@ -683,10 +847,11 @@ const World = (() => {
     crowd.target = Math.max(0.18, crowd.target - dt * 0.12);
     const ex = crowdU.uExcite.value; crowdU.uExcite.value = ex + (crowd.target - ex) * Math.min(1, dt * 2.5);
     crowd.waveT -= dt; crowdU.uWave.value += ((crowd.waveT > 0 ? 1 : 0) - crowdU.uWave.value) * Math.min(1, dt * 1.5);
-    crowdU.uTime.value = t; flashU.uTime.value = t; wavU.uTime.value = t;
+    crowdU.uTime.value = t; flashU.uTime.value = t; wavU.uTime.value = t; wind.uTime.value = t; skyMat.uniforms.uT.value = t;
+    wind.uWind.value = sat01(0.45 + wind.n.GetNoise(t, 0) * 0.9);
     flashU.uRate.value = 0.08 + crowdU.uExcite.value * 0.9;
     World_adTex.offset.x = (t * 0.02) % 1;
-    conf.update(dt, t); puff.update(dt);
+    conf.update(dt, t); puff.update(dt); fx.update(dt, t);
     flashV = Math.max(0, flashV - dt * 2.5);
     if (grade) { grade.uniforms.time.value = t % 10; grade.uniforms.flash.value = flashV; }
     window.Audio2 && Audio2.crowdLevel(crowdU.uExcite.value, crowdU.uWave.value);
@@ -695,6 +860,7 @@ const World = (() => {
      textures marked shared (reused by every athlete) are kept */
   const SHARED = new WeakSet();
   function share(...xs) { xs.forEach(x => x && SHARED.add(x)); }
+  share(toonRamp);
   function free(root) {
     if (!root) return;
     root.traverse(o => {
@@ -708,6 +874,6 @@ const World = (() => {
   }
   function render() { if (composer && fxOn) composer.render(); else renderer.render(scene, camera); }
 
-  return { renderer, scene, camera, ctex, update, render, camTo, camSnap, setCam, rig, excite, mexicanWave, drawScreen, snapPhoto, whiteFlash, warm, judgeLights, podium, conf, puff, crowdU, get fx() { return !!composer && fxOn; }, gfx, free, share, get time() { return t; } };
+  return { renderer, scene, camera, ctex, update, render, camTo, camSnap, setCam, rig, excite, mexicanWave, drawScreen, snapPhoto, whiteFlash, warm, judgeLights, podium, conf, puff, crowdU, vfx: fx, shake, toon, get fx() { return !!composer && fxOn; }, gfx, free, share, get time() { return t; } };
 })();
 var World_adTex, World_crowdCount;

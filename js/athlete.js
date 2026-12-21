@@ -97,7 +97,7 @@ function AthFaceMake(style, browCol) {
     g.fillStyle = 'rgba(150,60,55,0.35)'; g.beginPath(); g.ellipse(w / 2, 184, 13, 4, 0, 0, Math.PI * 2); g.fill();
   }, 1, 1);
   tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
-  const m = new THREE.MeshStandardMaterial({ map: tex, transparent: true, alphaTest: 0.05, roughness: 0.5, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 });
+  const m = World.toon({ map: tex, transparent: true, alphaTest: 0.05, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 });
   return m;
 }
 
@@ -105,11 +105,11 @@ class Athlete {
   constructor(o) {
     o = o || {};
     this.g = new THREE.Group();
-    const skin = new THREE.MeshStandardMaterial({ color: o.skin || 0xc68c62, roughness: 0.55 });
-    const kit = new THREE.MeshStandardMaterial({ color: o.color || 0xd62828, roughness: 0.6 });
-    const kit2 = new THREE.MeshStandardMaterial({ color: o.color2 || 0x111111, roughness: 0.6 });
-    const shoe = new THREE.MeshStandardMaterial({ color: o.shoe || 0xf2f2f2, roughness: 0.5 });
-    const hair = new THREE.MeshStandardMaterial({ color: o.hair || 0x1b120c, roughness: 0.85 });
+    const skin = World.toon({ color: o.skin || 0xc68c62 });
+    const kit = World.toon({ color: o.color || 0xd62828 });
+    const kit2 = World.toon({ color: o.color2 || 0x111111 });
+    const shoe = World.toon({ color: o.shoe || 0xf2f2f2 });
+    const hair = World.toon({ color: o.hair || 0x1b120c });
     this.mats = { skin, kit, kit2, shoe, hair };
     const M = (geo, mat, par, x = 0, y = 0, z = 0, sx, sy, sz) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); if (sx) m.scale.set(sx, sy, sz); m.castShadow = true; par.add(m); return m; };
     const G = (par, x = 0, y = 0, z = 0) => { const g = new THREE.Group(); g.position.set(x, y, z); par.add(g); return g; };
@@ -121,7 +121,7 @@ class Athlete {
     this.spine = G(this.pelvis, 0, 0.04, 0);
     M(AthGeo.torso, kit, this.spine);
     const bibTex = World.ctex(128, 96, (g, w, h) => { g.fillStyle = '#fff'; g.fillRect(0, 0, w, h); g.fillStyle = '#111'; g.font = 'bold 64px Arial'; g.textAlign = 'center'; g.fillText(String(o.number || 1), w / 2, 72); }, 1, 1);
-    const bib = new THREE.Mesh(AthGeo.bib, new THREE.MeshStandardMaterial({ map: bibTex, roughness: 0.8 })); bib.position.set(0, 0.24, 0.103); this.spine.add(bib);
+    const bib = new THREE.Mesh(AthGeo.bib, World.toon({ map: bibTex })); bib.position.set(0, 0.24, 0.103); this.spine.add(bib);
     const bib2 = bib.clone(); bib2.position.z = -0.103; bib2.rotation.y = Math.PI; this.spine.add(bib2); if (o.suit) bib.visible = bib2.visible = false;
     this.chest = G(this.spine, 0, 0.47, 0);
     M(AthGeo.sphere, skin, this.chest, 0.17, -0.01, 0, 0.07, 0.07, 0.07);
@@ -212,7 +212,7 @@ function makeBarbell(kg) {
   [-1, 1].forEach(sg => {
     let x = 0.7;
     plates.forEach(p => {
-      const m = new THREE.Mesh(new THREE.CylinderGeometry(p[2], p[2], p[3], 28), new THREE.MeshStandardMaterial({ color: p[1], roughness: 0.55 }));
+      const m = new THREE.Mesh(new THREE.CylinderGeometry(p[2], p[2], p[3], 28), World.toon({ color: p[1] }));
       m.rotation.z = Math.PI / 2; m.position.x = sg * (x + p[3] / 2); m.castShadow = true; g.add(m); x += p[3] + 0.002;
     });
     const col = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.04, 12), steel); col.rotation.z = Math.PI / 2; col.position.x = sg * (x + 0.02); g.add(col);
@@ -222,10 +222,10 @@ function makeBarbell(kg) {
 }
 function makeJavelin() {
   const g = new THREE.Group();
-  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.02, 2.6, 8), new THREE.MeshStandardMaterial({ color: 0xffb020, metalness: 0.3, roughness: 0.4 }));
+  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.02, 2.6, 8), World.toon({ color: 0xffb020 }));
   shaft.rotation.z = Math.PI / 2; shaft.castShadow = true; g.add(shaft);
   const tip = new THREE.Mesh(new THREE.ConeGeometry(0.026, 0.3, 8), new THREE.MeshStandardMaterial({ color: 0x666b70, metalness: 0.9, roughness: 0.2 }));
   tip.rotation.z = -Math.PI / 2; tip.position.x = 1.42; g.add(tip);
-  const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.2, 8), new THREE.MeshStandardMaterial({ color: 0x1a3d8f })); grip.rotation.z = Math.PI / 2; grip.position.x = 0.1; g.add(grip);
+  const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.2, 8), World.toon({ color: 0x1a3d8f })); grip.rotation.z = Math.PI / 2; grip.position.x = 0.1; g.add(grip);
   return g;
 }

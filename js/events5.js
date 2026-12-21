@@ -83,7 +83,7 @@ class BoxEv {
         tgt: null, tgtT: 0, lastBy: null, lastByT: -9, jabs: [], alive: true, place: 0, fate: '', elimT: 0, y: 0, vy: 0, walk: 0, ph: this.rnd() * 6, inT: 0,
         bot: p.cpu ? { s: p.skill, seen: new Set(), gAt: 0, gUntil: 0, plan: null } : null, n: { x, z, yaw, y: 0 }, pred: 0, predGuard: false, gStart: 0, landed: false };
       p.ath.g.visible = true; p.ath.g.rotation.set(0, 0, 0); p.ath.face(yaw); p.ath.setPose(POSES.boxLow); p.ath.g.position.set(x, BX.Y, z);
-      const gm = new THREE.MeshStandardMaterial({ color: p.color, roughness: 0.4, emissive: 0x000000 }); p.f.gmat = gm;
+      const gm = World.toon({ color: p.color, emissive: 0x000000 }); p.f.gmat = gm;
       [p.ath.aL.wr, p.ath.aR.wr].forEach(w => { const gl = new THREE.Mesh(BX_GLOVE, gm); gl.scale.set(1, 1.05, 1.25); gl.position.set(0, -0.07, 0.02); gl.castShadow = true; w.add(gl); this.gloves.push(gl); });
     });
     this.cards = new Map();
@@ -304,7 +304,7 @@ class BoxEv {
     const el = document.createElement('div'); el.className = 'bxpop ' + (c || ''); el.textContent = w;
     el.style.left = ((v.x + 1) / 2 * innerWidth) + 'px'; el.style.top = ((1 - v.y) / 2 * innerHeight) + 'px'; el.style.setProperty('--r', ((Math.random() - 0.5) * 24).toFixed(0) + 'deg');
     this.barsEl.appendChild(el); setTimeout(() => el.remove(), 1100);
-    if (c === 'ko') { Audio2.cheer(0.9); World.excite(1); World.whiteFlash(0.35); if (w === 'RING OUT!') Audio2.ooh(); else if (Math.random() < 0.5) Audio2.say('Knockout!'); }
+    if (c === 'ko') { Audio2.cheer(0.9); World.excite(1); World.whiteFlash(0.35); World.shake(0.55); World.vfx.sparks(x, BX.Y + 1.5, z, 70, [1, 0.9, 0.5], 6); if (w === 'RING OUT!') Audio2.ooh(); else if (Math.random() < 0.5) Audio2.say('Knockout!'); }
     else if (c === 'gb') { Audio2.clank(); World.excite(0.8); }
   }
   /* ---------- per-frame ---------- */
@@ -344,7 +344,7 @@ class BoxEv {
         f.x += (n.x - f.x) * k; f.z += (n.z - f.z) * k; f.y += (n.y - f.y) * k; f.yaw = bxTurn(f.yaw, n.yaw, 14 * dt);
       }
       // hits you can hear (and see) on every screen, worked out from the health dropping
-      if (f.hp < f.hpSeen - 0.5) { const drop = f.hpSeen - f.hp; if (drop >= 9) { Audio2.thud(); World.puff.burst(f.x, BX.Y + f.y + 1.3, f.z, 0xffffff); } else Audio2.punch ? Audio2.punch() : Audio2.tap(); if (ctx.isLocalHuman(p)) { const c = this.cards.get(p.id); c && c.flash(); } }
+      if (f.hp < f.hpSeen - 0.5) { const drop = f.hpSeen - f.hp; if (drop >= 9) { Audio2.thud(); World.puff.burst(f.x, BX.Y + f.y + 1.3, f.z, 0xffffff); World.vfx.sparks(f.x, BX.Y + f.y + 1.45, f.z, 26, [1, 0.95, 0.7], 4.5); World.shake(drop >= 14 ? 0.3 : 0.18); } else Audio2.punch ? Audio2.punch() : Audio2.tap(); if (ctx.isLocalHuman(p)) { const c = this.cards.get(p.id); c && c.flash(); } }
       f.hpSeen = f.hp;
       if (f.st === 'ko' && !f.stars) this.addStars(p);
       this.anim(p, dt);

@@ -311,7 +311,7 @@ class RaceEv {
         if (this.hurdles) this.applyHH(p);
       }
       // crossing detection for the photo (uses what this client sees)
-      if (!this.photoTaken && prevX < this.dist && r.x >= this.dist) { this.photoTaken = true; this.rec.mark('fin'); this.firstP = p; World.whiteFlash(0.35); this.photoX = TR.FIN; this.needPhoto = true; World.excite(0.95); Audio2.cheer(1.2); }
+      if (!this.photoTaken && prevX < this.dist && r.x >= this.dist) { this.photoTaken = true; this.rec.mark('fin'); this.firstP = p; World.whiteFlash(0.35); this.photoX = TR.FIN; this.needPhoto = true; World.excite(0.95); Audio2.cheer(1.2); for (let k = 0; k < 4; k++) World.vfx.confetti(TR.FIN + 1.5, 2.5, TR.laneZ(1.5 + k * 2), 70, 6); }
       // animate
       this.place(p, r.x - 0.2);
       const air = r.air >= 0 ? (r.x - r.tox) / 3.3 : -1;

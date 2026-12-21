@@ -1,6 +1,6 @@
 # Medal Rush: Track & Field Party
 
-A 3D browser athletics party game for playing with friends. It has a full stadium with an animated, reacting crowd, a 400 m track with lane lines and numbers, sun and shadows, and 19 events. There is no build step and no server: the game is plain HTML/JS using three.js r128 from a CDN. Boxing knockouts and bowling pins are simulated with [Jolt Physics](https://github.com/jrouwe/JoltPhysics.js) (MIT), which is downloaded only when one of those events starts; if it can't load, they fall back to simpler built-in physics.
+A 3D browser athletics party game for playing with friends. It has a full stadium with an animated, reacting crowd, a 400 m track with lane lines and numbers, sun and shadows, and 19 events. There is no build step and no server: the game is plain HTML/JS using three.js r128 from a CDN. Boxing knockouts and bowling pins are simulated with [Jolt Physics](https://github.com/jrouwe/JoltPhysics.js) (MIT), which is downloaded only when one of those events starts; if it can't load, they fall back to simpler built-in physics. The grass, track wear, drifting clouds, wind gusts, crowd team blocks and camera shake come from [FastNoiseLite](https://github.com/Auburn/FastNoiseLite) (MIT), included in `js/lib`. Characters and props use toon shading, and the fireworks, podium spark fountains, confetti and punch sparks are the game's own lightweight particles.
 
 ## ▶ Play now
 
