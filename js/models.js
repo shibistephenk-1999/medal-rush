@@ -1,0 +1,329 @@
+'use strict';
+/* ============================================================
+   REAL BODIES: the athletes wear rigged 3D bodies (Quaternius
+   "Universal Base Characters", CC0, see assets/models/LICENSE.txt).
+   The game's own skeleton (Athlete: pelvis, spine, arms, legs)
+   still does all the posing, ragdolls and online sync; every frame
+   its joint rotations are copied onto the model's bones. Kit colours
+   are painted on in the shader, and springs add jiggle to hair and
+   soft tissue plus a little head lag.
+   ============================================================ */
+const AthModels = (() => {
+  const T = {};                       // 'm' | 'f' -> prepared template
+  const live = new Set();             // athletes waiting for, or wearing, a body
+  let ready = false, failed = false;
+  const HAIR = { m: [['Hair_SimpleParted'], ['Hair_Buzzed'], ['Hair_Buzzed', 'Hair_Beard']], f: [['Hair_Long'], ['Hair_Buns'], ['Hair_BuzzedFemale']] };
+  const V = () => new THREE.Vector3(), Q = () => new THREE.Quaternion();
+  const _v = V(), _v2 = V(), _q = Q(), _q2 = Q(), _m = new THREE.Matrix4(), _s = V();
+
+  /* ---------- template preparation (once per body type) ---------- */
+  function prep(gltf) {
+    const scene = gltf.scene; scene.updateMatrixWorld(true);
+    scene.traverse(o => { if (o.isMesh) World.share(o.geometry, o.material, o.material.map); });   // every athlete reuses these
+    const meshes = {}; scene.traverse(o => { if (o.isSkinnedMesh) meshes[o.name] = o; });
+    const body = Object.values(meshes).find(m => m.material && m.material.name === 'Skin');
+    const bones = {}; body.skeleton.bones.forEach(b => bones[b.name] = b);
+    const wp = n => bones[n].getWorldPosition(V());
+    const J = {}; ['pelvis', 'spine_01', 'spine_02', 'spine_03', 'neck_01', 'Head', 'thigh_l', 'calf_l', 'foot_l', 'ball_l', 'thigh_r', 'calf_r', 'foot_r', 'upperarm_l', 'lowerarm_l', 'hand_l', 'upperarm_r', 'lowerarm_r', 'hand_r', 'clavicle_l', 'clavicle_r'].forEach(n => J[n] = wp(n));
+    // which way is the model facing? (eyes are at the front)
+    const eyes = Object.values(meshes).find(m => m.material.name === 'Eyes');
+    eyes.geometry.computeBoundingBox(); const front = eyes.geometry.boundingBox.getCenter(V()).z > J.Head.z ? 1 : -1;
+    // model left = the game's +x side when facing +z
+    const L = (J.upperarm_l.x * front > 0) ? 'l' : 'r', R = L === 'l' ? 'r' : 'l';
+    body.geometry.computeBoundingBox(); const H = body.geometry.boundingBox.max.y;
+    paintMasks(body.geometry, J, L, R, front, H);
+    const hipY = (J.thigh_l.y + J.thigh_r.y) / 2, kneeY = (J.calf_l.y + J.calf_r.y) / 2, ankY = (J.foot_l.y + J.foot_r.y) / 2;
+    const shX = Math.abs(J.upperarm_l.x), armpitY = J.upperarm_l.y - 0.09;
+    const kitLines = {
+      y: new THREE.Vector4(ankY + 0.035, kneeY + (hipY - kneeY) * 0.5, J.spine_01.y + 0.02, J.neck_01.y - 0.02),   // shoe top, shorts hem, waistband, neck base
+      x: new THREE.Vector4(0.055, shX * 0.62, armpitY, shX * 0.55 + Math.abs(J.hand_l.x) * 0.45)                 // strap inner, strap outer, armpit height, sleeve end (suits)
+    };
+    Object.values(meshes).forEach(m => { if (m !== body) jiggleWeights(m.geometry, J, front, m.name); });
+    // bib spots on the chest (front) and back
+    const pos = body.geometry.attributes.position, bibY = J.spine_01.y + (J.spine_03.y - J.spine_01.y) * 0.62;
+    let fz = -1e9, bz = 1e9;
+    for (let i = 0; i < pos.count; i++) { const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i) * front; if (Math.abs(x) < 0.035 && Math.abs(y - bibY) < 0.02) { fz = Math.max(fz, z); bz = Math.min(bz, z); } }
+    // headband: around the forehead, sized to the head
+    let top = J.Head.y; for (let i = 0; i < pos.count; i++) if (Math.abs(pos.getX(i)) < 0.03 && Math.abs(pos.getZ(i) - J.Head.z) < 0.06) top = Math.max(top, pos.getY(i));
+    const bandY = J.Head.y + (top - J.Head.y) * 0.66; let bx = 0, zf = -1e9, zb = 1e9;
+    for (let i = 0; i < pos.count; i++) { const y = pos.getY(i); if (Math.abs(y - bandY) < 0.012 && Math.abs(pos.getZ(i) - J.Head.z) < 0.15) { bx = Math.max(bx, Math.abs(pos.getX(i))); zf = Math.max(zf, pos.getZ(i) * front); zb = Math.min(zb, pos.getZ(i) * front); } }
+    const band = { y: bandY - J.Head.y, z: (zf + zb) / 2 - J.Head.z * front, rx: bx + 0.006, rz: (zf - zb) / 2 + 0.006 };
+    return { scene, meshes, body, J, L, R, front, H, kitLines, band, bib: { y: bibY, f: fz, b: bz }, skinAvg: avgColor(body.material.map, true), hairAvg: avgColor((meshes.Hair_Buzzed || meshes.Hair_Long || body).material.map, false) };
+  }
+  /* average colour (linear) of a texture, ignoring the grey underwear when it is skin */
+  function avgColor(tex, skinOnly) {
+    try {
+      const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d'); g.drawImage(tex.image, 0, 0, 64, 64);
+      const d = g.getImageData(0, 0, 64, 64).data; let r = 0, gg = 0, b = 0, n = 0;
+      for (let i = 0; i < d.length; i += 4) { const R = d[i], G2 = d[i + 1], B = d[i + 2]; if (skinOnly && (R - B < 25)) continue; r += R; gg += G2; b += B; n++; }
+      const lin = v => Math.pow(v / n / 255, 2.2); return n ? new THREE.Color(lin(r), lin(gg), lin(b)) : new THREE.Color(0.5, 0.35, 0.25);
+    } catch (e) { return skinOnly ? new THREE.Color(0.55, 0.32, 0.22) : new THREE.Color(0.3, 0.3, 0.3); }
+  }
+  const dominant = (geo, i, names) => { const si = geo.attributes.skinIndex, sw = geo.attributes.skinWeight; const G4 = ['getX', 'getY', 'getZ', 'getW']; let best = -1, bi = 0; for (let k = 0; k < 4; k++) { const w = sw[G4[k]](i); if (w > best) { best = w; bi = si[G4[k]](i); } } return names[bi]; };
+  /* per vertex: aKit = (singlet, shorts, shoe, suit side: +1 arm / -1 leg), aJig = soft-tissue weight */
+  function paintMasks(geo, J, L, R, front, H) {
+    const names = geo.userData.boneNames, n = geo.attributes.position.count, P = geo.attributes.position;
+    const kit = new Float32Array(n * 4), jig = new Float32Array(n);
+    const hipY = (J.thigh_l.y + J.thigh_r.y) / 2, kneeY = (J.calf_l.y + J.calf_r.y) / 2, ankY = (J.foot_l.y + J.foot_r.y) / 2;
+    const waistY = J.spine_01.y + 0.03, shortsBot = kneeY + (hipY - kneeY) * 0.52, neckY = J.neck_01.y - 0.035, shX = Math.abs(J.upperarm_l.x) * 0.72;
+    for (let i = 0; i < n; i++) {
+      const x = P.getX(i), y = P.getY(i), z = P.getZ(i) * front, b = dominant(geo, i, names), o = i * 4;
+      const isArm = /upperarm|lowerarm/.test(b), isHand = /hand|thumb|index|middle|ring|pinky/.test(b), isLeg = /thigh|calf/.test(b), isFoot = /foot|ball/.test(b);
+      if (isFoot || (isLeg && y < ankY + 0.035)) kit[o + 2] = 1;
+      else if ((b === 'pelvis' || (isLeg && y > shortsBot) || (b === 'spine_01' && y < waistY)) && !isArm) kit[o + 1] = 1;
+      else if ((/spine/.test(b) || (/clavicle/.test(b) && Math.abs(x) < shX)) && y < neckY - (Math.abs(x) < 0.07 ? 0.04 * (z > 0 ? 1 : 0.3) : 0)) kit[o] = 1;
+      if (isArm) kit[o + 3] = 1; else if (isLeg && !kit[o + 1] && !kit[o + 2]) kit[o + 3] = -1;
+      // soft tissue: belly / chest front, seat at the back, a little in the thighs and cheeks
+      let w = 0;
+      if (/spine_0[12]/.test(b) && z > 0) w = Math.min(1, z / 0.11) * 0.9;
+      else if (b === 'spine_03' && z > 0.02) w = Math.min(1, (z - 0.02) / 0.08) * 0.6;
+      else if (b === 'pelvis' && z < -0.03) w = Math.min(1, (-z - 0.03) / 0.08) * 0.8;
+      else if (isLeg && y > kneeY) w = 0.25 * Math.min(1, (y - kneeY) / (hipY - kneeY));
+      else if (b === 'Head' && z > 0.04 && y < J.Head.y + 0.06 && Math.abs(x) > 0.025) w = 0.35;
+      jig[i] = w;
+    }
+    geo.setAttribute('aKit', new THREE.BufferAttribute(kit, 4)); geo.setAttribute('aJig', new THREE.BufferAttribute(jig, 1));
+  }
+  /* hair swings more the further it hangs below the crown; beards and brows barely move */
+  function jiggleWeights(geo, J, front, name) {
+    const P = geo.attributes.position, n = P.count, jig = new Float32Array(n);
+    const top = J.Head.y + 0.2, k = /Long|Buns/.test(name) ? 1.4 : /Beard/.test(name) ? 0.5 : /Eye/.test(name) ? 0 : 0.35;
+    for (let i = 0; i < n; i++) { const y = P.getY(i), z = P.getZ(i) * front; jig[i] = k * Math.min(1, Math.max(0, (top - y) / 0.3)) * (z < 0 ? 1 : 0.6); }
+    geo.setAttribute('aJig', new THREE.BufferAttribute(jig, 1));
+    if (!geo.attributes.aKit) geo.setAttribute('aKit', new THREE.BufferAttribute(new Float32Array(n * 4), 4));
+  }
+
+  /* ---------- materials ---------- */
+  function bodyMat(map, U) {
+    const m = World.toon({ map }); m.skinning = true;
+    const base = m.onBeforeCompile;
+    m.onBeforeCompile = sh => {
+      base(sh); Object.assign(sh.uniforms, U);
+      sh.vertexShader = 'attribute vec4 aKit;\nattribute float aJig;\nuniform vec3 uJig;\nvarying vec4 vKit;\nvarying vec3 vBind;\n' + sh.vertexShader
+        .replace('#include <skinning_vertex>', '#include <skinning_vertex>\n transformed += uJig * aJig; vKit = aKit; vBind = position;');
+      sh.fragmentShader = 'uniform vec3 uKit, uKit2, uShoe, uTint; uniform float uSuit, uPaint, uFront; uniform vec4 uKY, uKX;\nvarying vec4 vKit;\nvarying vec3 vBind;\n' + sh.fragmentShader
+        .replace('#include <map_fragment>', `#include <map_fragment>
+          if (uPaint > 0.5) {
+            // kit lines drawn on the body's rest shape (T-pose, metres): tank top, shorts, shoes; officials get full suits
+            vec3 tx = diffuseColor.rgb; float lum = dot(tx, vec3(0.3, 0.59, 0.11));
+            vec3 fab = vec3(clamp(0.55 + lum * 1.1, 0.65, 1.12));
+            float y = vBind.y, ax = abs(vBind.x), fz = vBind.z * uFront;
+            float neck = uKY.w - (fz > 0.0 ? 0.075 * (1.0 - smoothstep(0.0, uKX.x + 0.02, ax)) : 0.025);
+            // armholes curve in from the armpit to the strap; the back is a narrower racerback
+            float lim = fz > 0.0 ? mix(0.32, uKX.y, smoothstep(uKX.z - 0.02, uKX.z + 0.07, y))
+                                 : mix(0.32, uKX.y * 0.72, smoothstep(uKX.z - 0.08, uKX.z + 0.05, y));
+            float torso = smoothstep(uKY.z - 0.004, uKY.z + 0.004, y) * (1.0 - smoothstep(neck - 0.004, neck + 0.004, y)) * (1.0 - smoothstep(lim - 0.004, lim + 0.004, ax));
+            float arm = step(uKX.y + 0.02, ax) * step(ax, uKX.w) * step(uKX.z - 0.07, y);
+            float top = clamp(torso + uSuit * (arm + step(uKY.z - 0.05, y) * step(y, uKY.w - 0.02) * step(ax, uKX.y + 0.1)), 0.0, 1.0) * step(ax, uKX.w);
+            float leg = step(uKY.x, y) * step(y, uKY.y);
+            float sho = clamp(step(uKY.y, y) * step(y, uKY.z) * step(ax, 0.3) + uSuit * leg, 0.0, 1.0) * (1.0 - top);
+            float shoe = step(y, uKY.x);
+            vec3 c = tx * uTint;
+            c = mix(c, uKit * fab, top); c = mix(c, uKit2 * fab, sho);
+            c = mix(c, mix(uShoe * fab, vec3(0.08), step(y, 0.018)), shoe);
+            diffuseColor.rgb = c;
+          } else diffuseColor.rgb *= uTint;`);
+    };
+    m.customProgramCacheKey = () => 'mrtoon-body';
+    return m;
+  }
+
+  /* ---------- dressing one athlete ---------- */
+  const ZERO = (() => { const p = mkPose(); POSE_KEYS.forEach(k => p[k] = 0); return p; })();
+  function dress(ath) {
+    const o = ath.o, t = T[o.bt ? 'f' : 'm']; if (!t || ath.model) return;
+    const root = THREE.SkeletonUtils.clone(t.scene);
+    const meshes = {}; root.traverse(m => { if (m.isSkinnedMesh) { meshes[m.name] = m; m.frustumCulled = false; m.castShadow = true; } });
+    const body = meshes[t.body.name], bones = {}; body.skeleton.bones.forEach(b => bones[b.name] = b);
+    // materials: painted kit on the body, tinted hair, eyes as they are
+    const col = h => new THREE.Color(h);
+    const U = { uKit: { value: col(o.color || 0xd62828) }, uKit2: { value: col(o.color2 || 0x15151a) }, uShoe: { value: col(o.shoe || 0xf2f2f2) },
+      uTint: { value: col(o.skin || 0xc68c62).multiply(new THREE.Color(1 / t.skinAvg.r, 1 / t.skinAvg.g, 1 / t.skinAvg.b)).multiplyScalar(0.95) },
+      uSuit: { value: o.suit ? 1 : 0 }, uPaint: { value: 1 }, uJig: { value: V() }, uFront: { value: t.front }, uKY: { value: t.kitLines.y }, uKX: { value: t.kitLines.x } };
+    const UH = { uKit: U.uKit, uKit2: U.uKit2, uShoe: U.uShoe, uSuit: U.uSuit, uPaint: { value: 0 }, uJig: { value: V() }, uFront: U.uFront, uKY: U.uKY, uKX: U.uKX,
+      uTint: { value: col(o.hair || 0x1b120c).multiply(new THREE.Color(1 / Math.max(0.05, t.hairAvg.r), 1 / Math.max(0.05, t.hairAvg.g), 1 / Math.max(0.05, t.hairAvg.b))) } };
+    const bm = bodyMat(t.body.material.map, U), hm = bodyMat(t.meshes[Object.keys(meshes).find(k => /Hair|Eyebrows/.test(k))].material.map, UH);
+    const em = World.toon({ map: t.meshes.Eyes.material.map }); em.skinning = true;
+    const styles = HAIR[o.bt ? 'f' : 'm'][(o.hairStyle || 0) % 3];
+    Object.entries(meshes).forEach(([k, m]) => {
+      if (m === body) m.material = bm;
+      else if (k === 'Eyes') { m.material = em; m.castShadow = false; }
+      else if (k === 'Eyebrows') { m.material = hm; m.castShadow = false; }
+      else { m.material = hm; m.visible = styles.includes(k); }
+    });
+    // size: the model's legs match the game skeleton's legs (0.87 m), then the skeleton takes the model's proportions
+    const J = t.J, L = t.L, R = t.R, fr = t.front;
+    const legM = J['calf_' + L].distanceTo(J['thigh_' + L]) + J['foot_' + L].distanceTo(J['calf_' + L]);
+    const k = 0.87 / legM; root.scale.setScalar(k); if (fr < 0) root.rotation.y = Math.PI;
+    const m2g = p => _v.copy(p).multiplyScalar(k).set(_v.x * fr, _v.y, _v.z * fr);   // model space -> athlete body space
+    const P0 = m2g(J.pelvis).clone(), S1 = m2g(J.spine_01).clone(), S3 = m2g(J.spine_03).clone(), HD = m2g(J.Head).clone();
+    ath.hipH = P0.y; ath.pelvis.position.set(0, P0.y, 0);
+    ath.spine.position.copy(S1).sub(P0).setX(0); ath.chest.position.copy(S3).sub(S1).setX(0); ath.headG.position.copy(HD).sub(S3).setX(0);
+    [[ath.aL, L], [ath.aR, R]].forEach(([a, sd]) => {
+      a.sh.position.copy(m2g(J['upperarm_' + sd])).sub(S3);
+      a.el.position.set(0, -J['lowerarm_' + sd].distanceTo(J['upperarm_' + sd]) * k, 0);
+      a.wr.position.set(0, -J['hand_' + sd].distanceTo(J['lowerarm_' + sd]) * k, 0);
+    });
+    [[ath.lL, L], [ath.lR, R]].forEach(([l, sd]) => {
+      l.hp.position.copy(m2g(J['thigh_' + sd])).sub(P0);
+      l.kn.position.set(0, -J['calf_' + sd].distanceTo(J['thigh_' + sd]) * k, 0);
+      l.an.position.set(0, -J['foot_' + sd].distanceTo(J['calf_' + sd]) * k, 0);
+    });
+    // hide the old shapes, move the bibs onto the new chest
+    ath.rigMeshes.forEach(m => { m.visible = false; });
+    if (ath.bibs && !o.suit) ath.bibs.forEach((b, i) => { b.visible = true; b.position.set(0, t.bib.y * k - S1.y, (i ? t.bib.b : t.bib.f) * k - (S1.z - P0.z) - P0.z + (i ? -0.012 : 0.012)); });
+    if (ath.band) { const B = t.band; ath.band.visible = true; ath.band.position.set(0, B.y * k, B.z * k); ath.band.scale.set(B.rx * k / 0.108, B.rz * k / 0.108, 1.2); }
+    ath.body.add(root);
+    // calibrate, all in the athlete's body space: game skeleton in its rest pose (arms and legs straight down)
+    // <-> model bind pose with its limbs rotated straight down
+    const keep = copyPose(ath.pose, {}); ath.setPose(ZERO);
+    const ALIGN = { ['upperarm_' + L]: 'lowerarm_' + L, ['lowerarm_' + L]: 'hand_' + L, ['hand_' + L]: 'middle_01_' + L, ['upperarm_' + R]: 'lowerarm_' + R, ['lowerarm_' + R]: 'hand_' + R, ['hand_' + R]: 'middle_01_' + R,
+      ['thigh_' + L]: 'calf_' + L, ['calf_' + L]: 'foot_' + L, ['thigh_' + R]: 'calf_' + R, ['calf_' + R]: 'foot_' + R };
+    const KEY = { pelvis: 'P', spine_01: 'S', spine_02: 'S',   // the game's spine bends at spine_01 and is rigid up to the chest: match it so hands and props line up
+      spine_03: 'Ch', neck_01: 'nk', Head: 'Hd',
+      ['upperarm_' + L]: 'Ls', ['lowerarm_' + L]: 'Le', ['hand_' + L]: 'Lw', ['upperarm_' + R]: 'Rs', ['lowerarm_' + R]: 'Re', ['hand_' + R]: 'Rw',
+      ['thigh_' + L]: 'Lh', ['calf_' + L]: 'Lk', ['foot_' + L]: 'La', ['thigh_' + R]: 'Rh', ['calf_' + R]: 'Rk', ['foot_' + R]: 'Ra' };
+    const RQ = rigCache(); rigQuats(ath, RQ);
+    const rootBone = body.skeleton.bones.find(b => !b.parent || !b.parent.isBone);
+    // body-space rotation of everything between the athlete's body group and the first bone (model root, armature)
+    const Aq = Q(); { const chain = []; let n = rootBone.parent; while (n && n !== ath.body) { chain.unshift(n); n = n.parent; } chain.forEach(c => Aq.multiply(c.quaternion)); }
+    const need = new Set(); Object.keys(KEY).forEach(n => { let b = bones[n]; while (b && b.isBone) { need.add(b); b = b.parent; } });
+    const ord = [], idx = new Map(), down = V().set(0, -1, 0);
+    const walk = (b, pi) => {
+      if (!need.has(b)) return;
+      const w = (pi < 0 ? Aq : ord[pi].cal).clone().multiply(b.quaternion);
+      if (ALIGN[b.name]) { const dir = _v2.copy(bones[ALIGN[b.name]].position).applyQuaternion(w).normalize(); w.premultiply(_q.setFromUnitVectors(dir, down)); }
+      const key = KEY[b.name] || null;
+      const e = { b, pi, key, C: key ? RQ[key].clone().invert().multiply(w) : null, cal: w, W: Q() };
+      idx.set(b, ord.length); ord.push(e);
+      b.children.forEach(c => walk(c, idx.get(b)));
+    };
+    walk(rootBone, -1);
+    // pelvis bone position: body space -> its parent bone's space (constant chain)
+    ath.body.updateMatrixWorld(true);
+    const Kinv = new THREE.Matrix4().copy(ath.body.matrixWorld).invert().multiply(bones.pelvis.parent.matrixWorld).invert();
+    const Mq = ath.body.getWorldQuaternion(Q()).invert().multiply(body.getWorldQuaternion(Q()));   // mesh rotation inside the body group
+    const base = [ath.aL.wr.children.length, ath.aR.wr.children.length];
+    const limb = k => ({ k, q: Q(), v: V(), on: false });
+    ath.model = { root, meshes, body, U, UH, ord, Aq, Kinv, Mq, RQ, pelvisBone: bones.pelvis, headBone: bones.Head, k, base,
+      limbs: [[limb('Le'), limb('Lw')], [limb('Re'), limb('Rw')]],
+      spr: { p: null, v: V(), x: V(), xv: V(), hp: null, hv: V(), hx: V(), hxv: V(), lag: Q(), la: 0, lv: 0 } };
+    ath.setPose(keep);
+    finger(bones, L, R);
+    sync(ath, 0);
+  }
+  /* relaxed half-fist instead of the flat T-pose hand */
+  function finger(bones, L, R) {
+    [L, R].forEach(sd => ['index', 'middle', 'ring', 'pinky'].forEach((f, i) => [1, 2, 3].forEach(j => {
+      const b = bones[`${f}_0${j}_${sd}`]; if (!b) return; b.rotateX(-(0.45 + 0.12 * i) * (j === 1 ? 0.8 : 1));
+    })));
+  }
+  /* the game skeleton's joint rotations in body space, from its local rotations only (no matrix updates) */
+  function rigCache() { const o = {}; ['P', 'S', 'Ch', 'Hd', 's1', 's2', 'nk', 'Ls', 'Le', 'Lw', 'Rs', 'Re', 'Rw', 'Lh', 'Lk', 'La', 'Rh', 'Rk', 'Ra'].forEach(k => o[k] = Q()); return o; }
+  function rigQuats(a, o) {
+    o.P.copy(a.pelvis.quaternion); o.S.copy(o.P).multiply(a.spine.quaternion); o.Ch.copy(o.S).multiply(a.chest.quaternion); o.Hd.copy(o.Ch).multiply(a.headG.quaternion);
+    o.nk.copy(o.Ch).slerp(o.Hd, 0.5);
+    o.Ls.copy(o.Ch).multiply(a.aL.sh.quaternion); o.Le.copy(o.Ls).multiply(a.aL.el.quaternion); o.Lw.copy(o.Le).multiply(a.aL.wr.quaternion);
+    o.Rs.copy(o.Ch).multiply(a.aR.sh.quaternion); o.Re.copy(o.Rs).multiply(a.aR.el.quaternion); o.Rw.copy(o.Re).multiply(a.aR.wr.quaternion);
+    o.Lh.copy(o.P).multiply(a.lL.hp.quaternion); o.Lk.copy(o.Lh).multiply(a.lL.kn.quaternion); o.La.copy(o.Lk).multiply(a.lL.an.quaternion);
+    o.Rh.copy(o.P).multiply(a.lR.hp.quaternion); o.Rk.copy(o.Rh).multiply(a.lR.kn.quaternion); o.Ra.copy(o.Rk).multiply(a.lR.an.quaternion);
+  }
+
+  /* ---------- per-frame: copy the game skeleton onto the model, then springs ---------- */
+  const _t = Q(), _gq = Q(), _gp = V(), _gs = V();
+  function sync(ath, dt) {
+    const M = ath.model; if (!M) return;
+    rigQuats(ath, M.RQ);
+    follow(ath, M, dt);
+    const lagOn = M.spr.la !== 0;
+    for (let i = 0; i < M.ord.length; i++) {
+      const e = M.ord[i], pw = e.pi < 0 ? M.Aq : M.ord[e.pi].W;
+      if (e.key) {
+        _t.copy(M.RQ[e.key]).multiply(e.C);
+        if (lagOn && e.b === M.headBone) _t.premultiply(M.spr.lag);
+        e.b.quaternion.copy(pw).invert().multiply(_t); e.W.copy(_t);
+      } else e.W.copy(pw).multiply(e.b.quaternion);
+    }
+    M.pelvisBone.position.copy(ath.pelvis.position).applyMatrix4(M.Kinv);   // pelvis follows the game pelvis exactly
+    if (dt > 0) springs(ath, M, dt);
+  }
+  /* follow-through: forearms and hands trail the upper arm on a slightly bouncy spring, so swings whip and settle like
+     real limbs. A hand that holds something (a child on the wrist, or a prop placed at handPos lately) stays rigid. */
+  const _fl = Q(), _fd = Q(), _fi = Q(), _fe = V();
+  function follow(ath, M, dt) {
+    const RQ = M.RQ, now = performance.now(), gripping = ath.grip && now - ath.grip < 400;
+    for (let s = 0; s < 2; s++) {
+      const [el, wr] = M.limbs[s], w = s ? ath.aR.wr : ath.aL.wr;
+      const hold = gripping || w.children.length > M.base[s] || ath.noFollow;
+      // the hand's target rides on the sprung forearm
+      _fl.copy(RQ[el.k]).invert().multiply(RQ[wr.k]);
+      spring(el, RQ[el.k], dt, hold, 2200, 62);
+      RQ[wr.k].copy(el.q).multiply(_fl);
+      spring(wr, RQ[wr.k], dt, hold, 1500, 46);
+    }
+  }
+  function spring(S, tgt, dt, hold, K, D) {
+    if (!S.on || hold || dt <= 0) { S.q.copy(tgt); S.v.set(0, 0, 0); S.on = true; return; }
+    _fd.copy(tgt).multiply(_fi.copy(S.q).invert()); if (_fd.w < 0) { _fd.x = -_fd.x; _fd.y = -_fd.y; _fd.z = -_fd.z; _fd.w = -_fd.w; }
+    const sn = Math.sqrt(_fd.x * _fd.x + _fd.y * _fd.y + _fd.z * _fd.z), ang = 2 * Math.atan2(sn, _fd.w);
+    if (ang > 1.1) { S.q.copy(tgt); S.v.set(0, 0, 0); return; }   // a snapped pose: don't swing across it
+    _fe.set(_fd.x, _fd.y, _fd.z); if (sn > 1e-6) _fe.multiplyScalar(ang / sn);
+    const n = dt > 1 / 50 ? 2 : 1, h = Math.min(dt, 1 / 25) / n;
+    for (let i = 0; i < n; i++) {
+      S.v.addScaledVector(_fe, K * h).multiplyScalar(1 / (1 + D * h));
+      const w = S.v.length(); if (w > 1e-6) { S.q.premultiply(_fd.setFromAxisAngle(_v2.copy(S.v).divideScalar(w), w * h)); _fe.addScaledVector(S.v, -h); }
+    }
+    S.q.normalize(); tgt.slerp(S.q, 0.55);   // keep part of the lag: a whip, not a floppy arm
+  }
+  const _hb = V(), _a = V(), _hv = V(), _ha = V();
+  function springs(ath, M, dt) {
+    const S = M.spr; dt = Math.min(dt, 1 / 30);
+    ath.g.updateWorldMatrix(true, false); ath.g.matrixWorld.decompose(_gp, _gq, _gs); _gq.multiply(ath.body.quaternion);
+    const sc = _gs.x * ath.body.scale.x;
+    // pelvis and head positions in the world, from the body-space chain
+    const RQ = M.RQ, b = ath.body;
+    const p = _v.copy(ath.pelvis.position).multiplyScalar(b.scale.x).applyQuaternion(b.quaternion).add(b.position).applyMatrix4(ath.g.matrixWorld);
+    _hb.copy(ath.headG.position).applyQuaternion(ath.chest.quaternion).add(ath.chest.position).applyQuaternion(ath.spine.quaternion).add(ath.spine.position).applyQuaternion(RQ.P).add(ath.pelvis.position);
+    const h = _v2.copy(_hb).multiplyScalar(b.scale.x).applyQuaternion(b.quaternion).add(b.position).applyMatrix4(ath.g.matrixWorld);
+    if (!S.p) { S.p = p.clone(); S.hp = h.clone(); }
+    const v = _s.copy(p).sub(S.p).divideScalar(dt);
+    if (v.lengthSq() > 625) { S.x.set(0, 0, 0); S.xv.set(0, 0, 0); S.hx.set(0, 0, 0); S.hxv.set(0, 0, 0); S.v.set(0, 0, 0); S.hv.set(0, 0, 0); S.p.copy(p); S.hp.copy(h); return; }
+    // body: a damped spring pushed the opposite way to the pelvis's acceleration
+    const a = _a.copy(v).sub(S.v).divideScalar(dt).clampLength(0, 60); S.v.copy(v); S.p.copy(p);
+    S.xv.addScaledVector(a, -dt * 0.55).addScaledVector(S.x, -dt * 160).multiplyScalar(Math.exp(-dt * 9)); S.x.addScaledVector(S.xv, dt).clampLength(0, 0.035);
+    // hair hangs off the head: softer and floppier
+    _hv.copy(h).sub(S.hp).divideScalar(dt); _ha.copy(_hv).sub(S.hv).divideScalar(dt).clampLength(0, 80); S.hv.copy(_hv); S.hp.copy(h);
+    S.hxv.addScaledVector(_ha, -dt * 0.9).addScaledVector(S.hx, -dt * 70).multiplyScalar(Math.exp(-dt * 5)); S.hx.addScaledVector(S.hxv, dt).clampLength(0, 0.07);
+    // world offsets -> the mesh's own space (undo its rotation and scale)
+    _q2.copy(_gq).multiply(M.Mq).invert(); const ms = sc * M.k;
+    M.U.uJig.value.copy(S.x).applyQuaternion(_q2).divideScalar(ms);
+    M.UH.uJig.value.copy(S.hx).applyQuaternion(_q2).divideScalar(ms);
+    // the head lags a touch behind sudden moves: speeding up tips it back, landing nods it down
+    const fwd = _v.set(0, 0, 1).applyQuaternion(_gq);
+    const tgt = THREE.MathUtils.clamp(-a.dot(fwd) * 0.004 + a.y * 0.002, -0.14, 0.14);
+    S.lv += ((tgt - S.la) * 140 - S.lv * 16) * dt; S.la += S.lv * dt;
+    S.lag.setFromAxisAngle(_v.set(1, 0, 0), THREE.MathUtils.clamp(S.la, -0.18, 0.18));
+  }
+
+  return {
+    get ready() { return ready; }, get failed() { return failed; },
+    load() {
+      if (!THREE.GLTFLoader || !THREE.SkeletonUtils) { failed = true; return Promise.resolve(false); }
+      const L = new THREE.GLTFLoader();
+      const one = (key, url) => new Promise((res, rej) => L.load(url, g => {
+        try {
+          g.scene.traverse(o => { if (o.isSkinnedMesh) o.geometry.userData.boneNames = o.skeleton.bones.map(b => b.name); });
+          T[key] = prep(g); res();
+        } catch (e) { rej(e); }
+      }, null, rej));
+      return Promise.all([one('m', 'assets/models/athlete_m.glb?v=1'), one('f', 'assets/models/athlete_f.glb?v=1')])
+        .then(() => { ready = true; live.forEach(a => dress(a)); return true; })
+        .catch(e => { failed = true; console.warn('athlete models off', e); return false; });
+    },
+    add(ath) { live.add(ath); if (ready) dress(ath); },
+    remove(ath) { live.delete(ath); },
+    /* call once per frame before rendering */
+    syncAll(dt) { live.forEach(a => { if (a.model && a.g.visible && a.g.parent) sync(a, dt); }); },
+    sync
+  };
+})();

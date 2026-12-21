@@ -13,7 +13,9 @@ const KEYSETS = [
 const COLORS = [0xd62828, 0x1d4ed8, 0x16a34a, 0xf59e0b, 0x9333ea, 0x0891b2, 0xdb2777, 0x111827, 0xf97316, 0x65a30d];
 const SKINS = [0xf1c7a5, 0xe0ac82, 0xc68c62, 0x9c6a45, 0x6e4a30, 0x4a2f1f];
 const HAIRS = [0x1b120c, 0x3b2414, 0x6b4423, 0xc9a25b, 0x111111, 0x8a3b12];
-const CPU_NAMES = ['Ari Kallio', 'Mateo Ruiz', 'Kenji Sato', 'Tomas Novak', 'Jabari Okoro', 'Lucas Moreau', 'Ravi Menon', 'Elias Berg', 'Femi Adeyemi', 'Nils Strand', 'Diego Santos', 'Yuto Mori', 'Sami Haddad', 'Owen Price'];
+// bot names with the body that goes with them (bt 0 = male, 1 = female)
+const CPU_NAMES = ['Ari Kallio', 'Mateo Ruiz', 'Kenji Sato', 'Tomas Novak', 'Jabari Okoro', 'Lucas Moreau', 'Ravi Menon', 'Elias Berg', 'Femi Adeyemi', 'Nils Strand', 'Diego Santos', 'Yuto Mori', 'Sami Haddad', 'Owen Price'].map(n => [n, 0])
+  .concat(['Maya Lindqvist', 'Amara Nwosu', 'Sofia Marin', 'Aiko Tanaka', 'Lena Kovac', 'Priya Nair', 'Zara Haddad', 'Chloe Martin', 'Ines Duarte', 'Nadia Petrova', 'Freya Holm', 'Lucia Romero', 'Hana Mori', 'Ada Okafor'].map(n => [n, 1]));
 const POINTS = [10, 8, 6, 5, 4, 3, 2, 1];
 
 const store = {
@@ -83,17 +85,17 @@ const ctx = {
 
 /* ---------------- participants ---------------- */
 function buildAthlete(spec) {
-  const a = new Athlete({ color: spec.color, color2: spec.color2, skin: spec.skin, hair: spec.hair, hairStyle: spec.hs, number: spec.num, band: spec.band });
+  const a = new Athlete({ color: spec.color, color2: spec.color2, skin: spec.skin, hair: spec.hair, hairStyle: spec.hs, number: spec.num, band: spec.band, bt: spec.bt != null ? spec.bt : (spec.num || 0) % 2 });
   World.scene.add(a.g); a.g.visible = false;
   return a;
 }
 function makeSpecs(humans, cpuN) {
   const specs = []; let num = 101 + Math.floor(Math.random() * 600);
-  humans.forEach((h, i) => specs.push({ id: 'p' + i + '_' + h.owner.slice(-4), name: h.name.slice(0, 16) || 'Player', color: h.color, color2: 0x15151a, owner: h.owner, cpu: false, skill: 1, ks: h.ks || 0, skin: SKINS[(Math.random() * SKINS.length) | 0], hair: HAIRS[(Math.random() * HAIRS.length) | 0], hs: (Math.random() * 3) | 0, num: num++, band: Math.random() < 0.3 }));
+  humans.forEach((h, i) => specs.push({ id: 'p' + i + '_' + h.owner.slice(-4), name: h.name.slice(0, 16) || 'Player', color: h.color, color2: 0x15151a, owner: h.owner, cpu: false, skill: 1, ks: h.ks || 0, skin: SKINS[(Math.random() * SKINS.length) | 0], hair: HAIRS[(Math.random() * HAIRS.length) | 0], hs: (Math.random() * 3) | 0, bt: Math.random() < 0.5 ? 1 : 0, num: num++, band: Math.random() < 0.3 }));
   const used = new Set(specs.map(s => s.color)); const names = CPU_NAMES.slice().sort(() => Math.random() - 0.5);
   for (let i = 0; i < cpuN; i++) {
     let col = COLORS.find(c => !used.has(c)) || (Math.random() * 0xffffff) | 0; used.add(col);
-    specs.push({ id: 'c' + i, name: names[i % names.length], color: col, color2: 0x15151a, owner: Net.myId, cpu: true, skill: (DIFF[G.diff] || DIFF.normal)[0] + Math.random() * ((DIFF[G.diff] || DIFF.normal)[1] - (DIFF[G.diff] || DIFF.normal)[0]), skin: SKINS[(Math.random() * SKINS.length) | 0], hair: HAIRS[(Math.random() * HAIRS.length) | 0], hs: (Math.random() * 3) | 0, num: num++, band: Math.random() < 0.3 });
+    specs.push({ id: 'c' + i, name: names[i % names.length][0], color: col, color2: 0x15151a, owner: Net.myId, cpu: true, skill: (DIFF[G.diff] || DIFF.normal)[0] + Math.random() * ((DIFF[G.diff] || DIFF.normal)[1] - (DIFF[G.diff] || DIFF.normal)[0]), skin: SKINS[(Math.random() * SKINS.length) | 0], hair: HAIRS[(Math.random() * HAIRS.length) | 0], hs: (Math.random() * 3) | 0, bt: names[i % names.length][1], num: num++, band: Math.random() < 0.3 });
   }
   return specs.slice(0, 8);
 }
@@ -597,7 +599,7 @@ function tick() {
   let dt = Math.min(0.05, full);
   const t = World.time;
   if (G.paused) {
-    World.update(dt); World.render();
+    World.update(dt); AthModels.syncAll(0); World.render();
     fpsN++; fpsT += dt; if (fpsT > 1) { $('fps').textContent = Math.round(fpsN / fpsT) + ' fps · paused'; fpsN = 0; fpsT = 0; }
     return;
   }
@@ -627,11 +629,13 @@ function tick() {
   stT += dt;
   if (Net.online && G.ev && stT > 0.1) { stT = 0; const d = G.ev.packState(); if (Object.keys(d).length) Net.send({ t: 'st', d }, { local: false }); }
   World.update(dt);
+  AthModels.syncAll(dt);
   World.render();
   if (G.ev && G.ev.afterRender) G.ev.afterRender();
   fpsN++; fpsT += dt; if (fpsT > 1) { $('fps').textContent = Math.round(fpsN / fpsT) + ' fps · ' + World_crowdCount + ' fans · gfx ' + ['lowest', 'low', 'medium', 'high'][World.gfx.level]; fpsN = 0; fpsT = 0; }
 }
 World.warm();
+AthModels.load().then(ok => { if (ok) World.warm(); });
 requestAnimationFrame(frame);
 
 // invite link: ?room=CODE joins straight away

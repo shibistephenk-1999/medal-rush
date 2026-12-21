@@ -103,7 +103,7 @@ function AthFaceMake(style, browCol) {
 
 class Athlete {
   constructor(o) {
-    o = o || {};
+    o = o || {}; this.o = o; if (o.bt == null) o.bt = Math.random() < 0.5 ? 1 : 0;
     this.g = new THREE.Group();
     const skin = World.toon({ color: o.skin || 0xc68c62 });
     const kit = World.toon({ color: o.color || 0xd62828 });
@@ -123,6 +123,7 @@ class Athlete {
     const bibTex = World.ctex(128, 96, (g, w, h) => { g.fillStyle = '#fff'; g.fillRect(0, 0, w, h); g.fillStyle = '#111'; g.font = 'bold 64px Arial'; g.textAlign = 'center'; g.fillText(String(o.number || 1), w / 2, 72); }, 1, 1);
     const bib = new THREE.Mesh(AthGeo.bib, World.toon({ map: bibTex })); bib.position.set(0, 0.24, 0.103); this.spine.add(bib);
     const bib2 = bib.clone(); bib2.position.z = -0.103; bib2.rotation.y = Math.PI; this.spine.add(bib2); if (o.suit) bib.visible = bib2.visible = false;
+    this.bibs = [bib, bib2];
     this.chest = G(this.spine, 0, 0.47, 0);
     M(AthGeo.sphere, skin, this.chest, 0.17, -0.01, 0, 0.07, 0.07, 0.07);
     M(AthGeo.sphere, skin, this.chest, -0.17, -0.01, 0, 0.07, 0.07, 0.07);
@@ -137,7 +138,7 @@ class Athlete {
     M(AthGeo.sphere, skin, this.headG, 0.104, 0.105, -0.005, 0.018, 0.03, 0.022); M(AthGeo.sphere, skin, this.headG, -0.104, 0.105, -0.005, 0.018, 0.03, 0.022); // ears
     const face = new THREE.Mesh(AthGeo.face, AthFace(o.face == null ? (Math.random() * 4) | 0 : o.face, o.hair || 0x1b120c));
     face.position.set(0, 0.11, 0.005); face.scale.set(0.106, 0.126, 0.116); this.headG.add(face);
-    if (o.band) M(new THREE.TorusGeometry(0.108, 0.014, 6, 20), kit, this.headG, 0, 0.16, 0).rotation.x = Math.PI / 2;
+    if (o.band) { this.band = M(new THREE.TorusGeometry(0.108, 0.014, 6, 20), kit, this.headG, 0, 0.16, 0); this.band.rotation.x = Math.PI / 2; }
     // arms
     const arm = (sg) => {
       const sh = G(this.chest, sg * 0.2, -0.02, 0);
@@ -167,6 +168,9 @@ class Athlete {
     this.pose = mkPose(); this.tp = mkPose();
     this.phase = Math.random(); this.held = null;
     this.apply();
+    // the shapes above are the fallback look; with the 3D bodies loaded they are hidden and the model is driven from this skeleton
+    this.rigMeshes = []; this.g.traverse(m => { if (m.isMesh && m !== bib && m !== bib2 && m !== this.band) this.rigMeshes.push(m); });
+    if (typeof AthModels !== 'undefined') AthModels.add(this);
   }
   apply() {
     const p = this.pose;
@@ -193,11 +197,11 @@ class Athlete {
     this.blendTo(this.tp, dt, k);
   }
   /* world position of a hand */
-  handPos(side, out) { const w = side ? this.aL.wr : this.aR.wr; w.updateWorldMatrix(true, false); return out.setFromMatrixPosition(w.matrixWorld); }
+  handPos(side, out) { this.grip = performance.now(); const w = side ? this.aL.wr : this.aR.wr; w.updateWorldMatrix(true, false); return out.setFromMatrixPosition(w.matrixWorld); }
   /* face direction +x etc */
   face(angle) { this.g.rotation.y = angle; }
-  setKit(hex) { this.mats.kit.color.setHex(hex); }
-  dispose(scene) { scene.remove(this.g); World.free(this.g); }
+  setKit(hex) { this.mats.kit.color.setHex(hex); if (this.model) this.model.U.uKit.value.setHex(hex); }
+  dispose(scene) { if (typeof AthModels !== 'undefined') AthModels.remove(this); scene.remove(this.g); World.free(this.g); }
 }
 
 /* small helpers to build equipment */
