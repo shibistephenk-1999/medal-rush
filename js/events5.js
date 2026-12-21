@@ -103,6 +103,37 @@ class BoxEv {
         on: () => TV.table(E.icon, this.name, 'Last fighter standing wins', [{ h: 'CORNER', cls: 'num' }], parts.map((p, i) => ({ name: p.name, flag: pFlag(p), code: pCode(p), cells: [i + 1], me: ctx.isLocalHuman(p), tags: pTags(p) })), { ms: 3300 }) }
     ];
     Cine.intro(shots, () => { TV.hideBanner(); if (ctx.isHost()) this.hostGo(); });
+    // ragdoll knockouts: Jolt downloads during the intro; until (unless) it's ready, the canned fall is used
+    this.phys = null;
+    Rag.load().then(() => { if (this.dead) return; try { this.phys = Rag.make(); this.buildPhys(); } catch (e) { console.warn('ragdolls off:', e); this.phys = null; } }, e => console.warn('ragdolls off:', e && e.message));
+  }
+  buildPhys() {
+    const ph = this.phys, H = BX.H, Y = BX.Y, E = H + 0.6, L = Rag.L;
+    ph.box(BX.x, -0.5, BX.z, 40, 0.5, 40);                       // stadium floor
+    ph.box(BX.x, Y / 2, BX.z, E, Y / 2, E);                      // the ring platform
+    // ropes: only the knocked-out bump into them (and can end up draped over them); a ring-out flies clean over
+    [[1, 0], [-1, 0], [0, 1], [0, -1]].forEach(([sx, sz]) => ph.box(BX.x + sx * (H + 0.03), Y + 0.8, BX.z + sz * (H + 0.03), sx ? 0.04 : H, 0.45, sz ? 0.04 : H, L.ROPE));
+  }
+  physTick(dt) {
+    const ph = this.phys;
+    this.parts.forEach(p => {
+      const f = p.f; if (f.rag) return;
+      if (f.st === 'ko' || f.st === 'out') { ph.unkin(p.id); this.ragdoll(p); }
+      else ph.kin(p.id, f.x, BX.Y + f.y + 0.85, f.z, Math.max(dt, 1 / 120));
+    });
+    ph.step(dt);
+  }
+  ragdoll(p) {
+    const f = p.f, out = f.st === 'out';
+    let vx, vz;
+    if (out) {   // straight over the nearest ropes
+      const ox = f.x - BX.x, oz = f.z - BX.z, ax = Math.abs(ox) > Math.abs(oz);
+      vx = ax ? Math.sign(ox) * 4.6 : 0; vz = ax ? 0 : Math.sign(oz) * 4.6;
+    } else if (this.ctx.isHost()) { vx = f.koV ? f.koV[0] : f.kx; vz = f.koV ? f.koV[1] : f.kz; }
+    else { vx = f.gvx || 0; vz = f.gvz || 0; }
+    const sp = Math.hypot(vx, vz), dir = sp > 0.1 ? [vx / sp, vz / sp] : [-Math.sin(f.yaw), -Math.cos(f.yaw)];
+    const k = Math.min(sp, 7) * 0.7;
+    f.rag = this.phys.spawn(p.ath, out ? [vx, 4.8, vz] : [dir[0] * k, 1.4, dir[1] * k], out ? 8 : 4, out, dir);
   }
   catchUp(m) { if (m.t === 'go' && this.phase === 'intro') { m.ei = evTag(); G.ev.msg(m); } }
   part(id) { return this.parts.find(p => p.id === id); }
@@ -228,6 +259,7 @@ class BoxEv {
     const f = p.f; if (!f.alive) return;
     f.alive = false; f.place = this.parts.filter(q => q.f.alive).length + 1; f.elimT = this.fightT; f.guard = false; f.hp = Math.max(0, f.hp);
     const by = f.lastBy && this.fightT - f.lastByT < 4 ? f.lastBy : null;
+    f.koV = [f.kx, f.kz];
     if (how === 'out') { this.setSt(f, 'out'); f.vy = 4.2; } else { this.setSt(f, 'ko'); f.kx *= 0.3; f.kz *= 0.3; }
     f.fate = (how === 'out' ? 'Thrown out' : 'KO') + (by ? ' by ' + by.name : '');
     this.pop(f.x, f.z, how === 'out' ? 'RING OUT!' : 'K.O.!', 'ko');
@@ -300,11 +332,12 @@ class BoxEv {
         if (alive <= 1 && this.parts.some(p => p.f.st === 'win')) { this.phase = 'end'; this.endT = 0; }
       }
     } else if (this.phase === 'end') { this.endT += dt; ctx.hud.clock(null); ctx.setSkippable(false); }
+    if (this.phys && this.phase !== 'intro') this.physTick(dt);
     // flying fighters (ring-outs) and network smoothing
     this.parts.forEach(p => {
       const f = p.f;
       if (ctx.isHost()) {
-        if (f.st === 'out' && !f.landed) { f.vy -= 9.8 * dt; f.y += f.vy * dt; f.x += f.kx * dt; f.z += f.kz * dt; f.yaw += dt * 7; if (f.y <= -BX.Y + 0.12) { f.y = -BX.Y + 0.12; f.landed = true; f.kx = f.kz = 0; World.puff.burst(f.x, 0.05, f.z); Audio2.thud(); } }
+        if (f.st === 'out' && !f.landed) { f.vy -= 9.8 * dt; f.y += f.vy * dt; f.x += f.kx * dt; f.z += f.kz * dt; f.yaw += dt * 7; if (f.y <= -BX.Y + 0.12) { f.y = -BX.Y + 0.12; f.landed = true; f.kx = f.kz = 0; if (!f.rag) World.puff.burst(f.x, 0.05, f.z); Audio2.thud(); } }
         else if (f.st === 'ko') { f.x += f.kx * dt; f.z += f.kz * dt; f.kx *= Math.exp(-6 * dt); f.kz *= Math.exp(-6 * dt); }
       } else {
         const n = f.n, k = Math.min(1, dt * 12);
@@ -326,6 +359,7 @@ class BoxEv {
   }
   anim(p, dt) {
     const f = p.f, a = p.ath, T = this.t, mine = !this.ctx.isHost() && this.ctx.isLocalHuman(p);
+    if (f.rag) { this.starsAt(f, a, dt); return; }
     let st = f.st; const guard = mine ? f.predGuard && f.alive : f.guard;
     if (mine && f.pred > 0 && (st === 'idle' || st === 'hit')) st = 'jab';
     f.pred = Math.max(0, f.pred - dt);
@@ -350,6 +384,9 @@ class BoxEv {
     if (f._glow !== glow) { f._glow = glow; f.gmat.emissive.setRGB(glow, glow * 0.3, 0); }
     a.face(f.yaw);
     a.g.position.set(f.x, BX.Y + f.y + yOff, f.z);
+    this.starsAt(f, a, dt);
+  }
+  starsAt(f, a, dt) {
     if (f.stars) { const hp = a.headG.getWorldPosition(this._v); f.stars.position.set(hp.x, hp.y + 0.25, hp.z); f.stars.rotation.y += dt * 4; }
   }
   updateHud(dt) {
@@ -397,6 +434,7 @@ class BoxEv {
   applyState(id, a) {
     if (this.ctx.isHost()) return; const p = this.part(id); if (!p) return; const f = p.f;
     if (this.phase === 'intro' || this.phase === 'count') this.startFight();
+    const now = performance.now(); if (f.pt) { const d = (now - f.pt) / 1000; if (d > 0.03 && d < 0.6) { f.gvx = (a[0] - f.n.x) / d; f.gvz = (a[1] - f.n.z) / d; } } f.pt = now;
     f.n.x = a[0]; f.n.z = a[1]; f.n.yaw = a[2]; f.n.y = a[6]; f.hp = a[3];
     const st = BX_ST[a[4]] || 'idle'; if (st !== f.st) { f.st = st; f.stT = 0; }
     f.guard = !!(a[5] & 1); f.charged = !!(a[5] & 2); f.hand = (a[5] >> 2) & 1; f.place = a[7]; f.alive = a[7] === 0 && st !== 'ko' && st !== 'out';
@@ -405,6 +443,7 @@ class BoxEv {
   replay() { return false; }
   dispose() {
     this.dead = true; G.timeScale = 1;
+    if (this.phys) { try { this.phys.dispose(); } catch (e) { console.warn(e); } this.phys = null; }
     this.cards.forEach(c => c.remove()); if (this.barsEl) this.barsEl.remove();
     this.gloves.forEach(gl => { if (gl.parent) gl.parent.remove(gl); }); this.parts.forEach(p => { if (p.f && p.f.gmat) p.f.gmat.dispose(); p.ath.g.rotation.set(0, 0, 0); p.ath.g.position.y = 0; p.ath.setPose(POSES.stand); });
     this.objs.forEach(o => { World.scene.remove(o); World.free(o); });

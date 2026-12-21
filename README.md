@@ -1,6 +1,6 @@
 # Medal Rush: Track & Field Party
 
-A 3D browser athletics party game for playing with friends. It has a full stadium with an animated, reacting crowd, a 400 m track with lane lines and numbers, sun and shadows, and 19 events. There is no build step and no server: the game is plain HTML/JS using three.js r128 from a CDN.
+A 3D browser athletics party game for playing with friends. It has a full stadium with an animated, reacting crowd, a 400 m track with lane lines and numbers, sun and shadows, and 19 events. There is no build step and no server: the game is plain HTML/JS using three.js r128 from a CDN. Boxing knockouts are real ragdolls simulated with [Jolt Physics](https://github.com/jrouwe/JoltPhysics.js) (MIT), which is downloaded only when a boxing match starts; if it can't load, fighters fall with a canned animation instead.
 
 ## ▶ Play now
 
@@ -28,7 +28,7 @@ Also on GitHub Pages: [shibistephenk-1999.github.io/medal-rush](https://shibiste
 | **Vault** | Run in rhythm, **ACTION** on the springboard, then **hold ACTION** to tuck and flip and let go to open up and land upright. Scored on difficulty + execution, best of 2. |
 | **Speed Climbing** | Everyone races up a 15 m wall at once: tap in rhythm, press **ACTION** at each yellow hold or slip back down. |
 | **Bowling** | **TAP** locks your line, **ACTION** on the power meter (green = full, clean power), then steer the rolling ball with the **mouse**, **A / D** or the arrow keys (drag on a phone). 5 frames with real scoring: strikes and spares earn bonus pins. |
-| **Boxing** | Everyone in one ring at once, free-for-all. Fighters walk and pick targets on their own: **TAP** jabs, hold **ACTION** to guard, and let go once your gloves glow for a **haymaker** that breaks guards and sends people flying. Knockouts and ring-outs eliminate; last one standing takes gold, last one out silver, the one before bronze. Sudden death (double damage) at 45 s, the bell at 90 s ranks whoever is left by health. A guard held for more than 3 s gets tired and lets damage through. |
+| **Boxing** | Everyone in one ring at once, free-for-all. Fighters walk and pick targets on their own: **TAP** jabs, hold **ACTION** to guard, and let go once your gloves glow for a **haymaker** that breaks guards and sends people flying. Knockouts and ring-outs eliminate; last one standing takes gold, last one out silver, the one before bronze. Sudden death (double damage) at 45 s, the bell at 90 s ranks whoever is left by health. A guard held for more than 3 s gets tired and lets damage through. Knocked-out fighters turn into ragdolls that crumple, pile up and drape over the ropes. |
 
 Programmes: **Classic Games** (the original 5), **Throws Day**, **Jumps Day**, **Speed Day**, **Skills Day** and **Grand Games** (all 19, with boxing as the finale). Or pick **Custom** and tap the events you want, in the order you want to play them. Each event awards 10-8-6-5-4-3-2-1 points, and the overall champions finish on the podium.
 
