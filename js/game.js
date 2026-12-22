@@ -56,13 +56,13 @@ if (!Array.isArray(G.locals) || !G.locals.length) G.locals = [{ name: 'Player 1'
 
 /* ---------------- HUD ---------------- */
 const HUD = (() => {
-  let bigT = 0;
+  let bigT = 0, clk = null, sideH = '';
   return {
     title(t) { $('evTitle').textContent = t; },
     big(t, sub, ms) { $('bigMsg').innerHTML = t || ''; $('subMsg').innerHTML = sub || ''; clearTimeout(bigT); if (ms) bigT = setTimeout(() => { $('bigMsg').innerHTML = ''; $('subMsg').innerHTML = ''; }, ms); },
-    clock(s) { const c = $('clock'); if (s == null) { c.style.display = 'none'; return; } c.style.display = 'block'; if (c.textContent !== s) c.textContent = s; },
-    side(rows) { $('side').innerHTML = rows.map((r, i) => `<div class="r${r.act ? ' act' : ''}"><span class="dot" style="background:${hex(r.color)}"></span>${i + 1}. ${esc(r.name)}<span class="v">${r.val}</span></div>`).join(''); },
-    clear() { this.big(''); this.clock(null); $('side').innerHTML = ''; $('lanes').innerHTML = ''; $('center').textContent = ''; }
+    clock(s) { if (s === clk) return; const c = $('clock'); if (s == null) c.style.display = 'none'; else { if (clk == null) c.style.display = 'block'; c.textContent = s; } clk = s; },
+    side(rows) { const h = rows.map((r, i) => `<div class="r${r.act ? ' act' : ''}"><span class="dot" style="background:${hex(r.color)}"></span>${i + 1}. ${esc(r.name)}<span class="v">${r.val}</span></div>`).join(''); if (h !== sideH) $('side').innerHTML = sideH = h; },
+    clear() { this.big(''); this.clock(null); $('side').innerHTML = sideH = ''; $('lanes').innerHTML = ''; $('center').textContent = ''; }
   };
 })();
 function toast(t, ms = 2500) { const e = $('toast'); e.textContent = t; e.style.display = 'block'; clearTimeout(toast.t); toast.t = setTimeout(() => e.style.display = 'none', ms); }
@@ -155,11 +155,11 @@ function onEv(m) {
   G.parts.forEach(p => p.ath.g.visible = true);
   show('hud'); HUD.clear(); World.conf.stop();
   G.ev = EVENTS[key].make(G.parts, m.seed, ctx);
-  World.warm();
+  beginLoad();
   const n = G.sess.program.length; HUD.title(EVENTS[key].name.toUpperCase() + (n > 1 ? `  ·  EVENT ${m.i + 1}/${n}` : ''));
   World.excite(0.4);
 }
-function endEvent() { Cine.end(false); Replay.stop(false); TV.clear(); if (G.ev) { G.ev.dispose(); G.ev = null; } $('skipBtn').classList.add('hidden'); G.timeScale = 1; }
+function endEvent() { endLoad(); Cine.end(false); Replay.stop(false); TV.clear(); if (G.ev) { G.ev.dispose(); G.ev = null; } $('skipBtn').classList.add('hidden'); G.timeScale = 1; }
 
 /* ---------------- results, podium, leaderboards ---------------- */
 function onRes(m) {
@@ -291,12 +291,15 @@ function tvTally(final) {
     st.map((s, i) => { const M = G.sess.medals[s.id] || [0, 0, 0]; return { rank: i + 1, name: s.name, flag: pFlag(s), code: pCode(s), cells: [M[0], M[1], M[2], G.sess.pts[s.id] || 0], me: s.owner === Net.myId && !s.cpu, tags: pTags(s) }; }));
 }
 function standings() { return G.sess.parts.slice().sort((a, b) => G.sess.pts[b.id] - G.sess.pts[a.id]); }
+const MEDALS = [];
 function medalMesh(rank) {
-  const g = new THREE.Group(); g.name = 'medal';
+  if (MEDALS[rank]) return MEDALS[rank];
+  const g = MEDALS[rank] = new THREE.Group(); g.name = 'medal';
   const col = [0xffc935, 0xd9dee6, 0xc77b3a][rank - 1];
   const d = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.012, 24), new THREE.MeshStandardMaterial({ color: col, metalness: 1, roughness: 0.25 }));
   d.rotation.x = Math.PI / 2; d.position.set(0, 0.16, 0.115); g.add(d);
   const rib = new THREE.Mesh(new THREE.TorusGeometry(0.15, 0.012, 4, 24, Math.PI), new THREE.MeshStandardMaterial({ color: 0x1d4ed8 })); rib.rotation.z = Math.PI; rib.position.set(0, 0.36, 0.06); rib.rotation.x = -0.35; g.add(rib);
+  g.traverse(o => { if (o.isMesh) World.share(o.geometry, o.material); });   // athletes leaving free their tree: keep these
   return g;
 }
 function removeMedal(a) { const m = a.spine.getObjectByName('medal'); if (m) a.spine.remove(m); }
@@ -309,8 +312,9 @@ function ceremony(top) {
     a.g.visible = true; a.g.position.set(P.x + xs[i], hs[i], P.z); a.face(Math.PI); a.g.rotation.z = 0; a.spine.rotation.z = 0; a.setPose(POSES.stand);
     a.spine.add(medalMesh(i + 1));
   });
-  World.warm();
-  World.camTo(V3(P.x - 3, 2.2, P.z - 8), V3(P.x, 1.4, P.z), 1.5, 40); World.camSnap();
+  // everything here was on screen before (medals are kept): warming is quick, and the film starts from a fresh clock
+  World.warm && World.warm(); simT = performance.now();
+  World.camTo(C3(P.x - 3, 2.2, P.z - 8), C3(P.x, 1.4, P.z), 1.5, 40); World.camSnap();
   World.excite(1); Audio2.fanfare(); Audio2.cheer(1.5);
   const names = ['GOLD', 'SILVER', 'BRONZE'], shots = [
     { d: 3.0, fov: [50, 40], p0: V3(P.x + 10, 12, P.z - 22), p1: V3(P.x + 2, 3.2, P.z - 9), l0: V3(P.x, 0.5, P.z), l1: V3(P.x, 1.4, P.z) }];
@@ -659,9 +663,29 @@ function updateDecor(dt, t) {
   });
   if (G.screen === 'menu' || G.screen === 'lobby' || G.screen === 'boards') {
     const a = t * 0.05;
-    World.camTo(V3(Math.cos(a) * 95, 30 + Math.sin(t * 0.07) * 6, Math.sin(a) * 70), V3(0, 2, 0), 1.0, 50);
+    World.camTo(C3(Math.cos(a) * 95, 30 + Math.sin(t * 0.07) * 6, Math.sin(a) * 70), C3(0, 2, 0), 1.0, 50);
     if (Math.random() < dt * 0.03) World.mexicanWave(9);
   }
+}
+
+/* ---------------- loading cover ----------------
+   New event or podium: the first frame of new objects compiles their shaders and uploads their textures, which can
+   freeze the page for a moment (seconds on a cold GPU cache). Do that behind a short dark fade, with the event and
+   its cutscene held, so the film starts smoothly from its first frame. */
+const cover = (() => { const d = document.createElement('div'); d.id = 'loadCover'; d.style.cssText = 'position:fixed;inset:0;background:#05070b;z-index:25;pointer-events:none;display:none;opacity:0'; document.body.appendChild(d); return d; })();
+function beginLoad() { G.load = { n: 0, t0: performance.now() }; clearTimeout(cover.t); cover.style.transition = 'none'; cover.style.display = 'block'; cover.style.opacity = '1'; }
+function endLoad() {
+  if (!G.load) return; G.load = null; simT = performance.now();
+  cover.style.transition = 'opacity .45s ease-out'; cover.style.opacity = '0'; clearTimeout(cover.t); cover.t = setTimeout(() => { cover.style.display = 'none'; }, 500);
+}
+function loadStep() {
+  const L = G.load; L.n++;
+  if (L.n === 1) return;                                   // this frame only paints the cover
+  // athlete models still downloading (just after the page opened): they dress when ready, so wait (up to 6 s)
+  if (L.n === 2 && !AthModels.ready && !AthModels.failed && performance.now() - L.t0 < 6000) { L.n = 1; return; }
+  Cine.update(0); World.update(0); AthModels.syncAll(0);   // camera on the first shot, skins posed
+  if (L.n === 2) { World.warm && World.warm(); World.render(); return; }   // compile + first uploads (the slow frame)
+  World.render(); endLoad();                               // one more frame to settle, then the film starts
 }
 
 /* ---------------- main loop ---------------- */
@@ -677,6 +701,7 @@ Net.every(() => {
   const now = performance.now();
   if (!G.ev || now - lastFrame < 100) return;
   if (!document.hidden) { tick(); return; }
+  if (G.load) endLoad();
   if (!Net.online) { setPaused(true); simT = now; return; }
   if (now - simT < 100) return;
   const dt = Math.min(0.25, (now - simT) / 1000); simT = now;
@@ -699,18 +724,16 @@ function tick() {
   const full = Math.min(0.25, (nowT - simT) / 1000); simT = nowT;
   let dt = Math.min(0.05, full);
   const t = World.time;
+  if (G.load) { loadStep(); return; }
   if (G.paused) {
     World.update(dt); AthModels.syncAll(0); World.render();
     fpsN++; fpsT += dt; if (fpsT > 1) { $('fps').textContent = Math.round(fpsN / fpsT) + ' fps · paused'; fpsN = 0; fpsT = 0; }
     return;
   }
-  const steps = Math.max(1, Math.ceil(full / 0.05 - 1e-6)), sub = full / steps;
-  for (let k = 0; k < steps; k++) {
-    // event may need a few sub-steps when fast-forwarding
-    if (Replay.active) Replay.update(sub);
-    else if (G.ev) { const n = G.timeScale > 1 ? 6 : 1, sdt = sub * G.timeScale; for (let i = 0; i < n; i++) G.ev && G.ev.update(sdt / n); }
-    Cine.update(sub);
-  }
+  // game logic in steps of at most 50 ms (6 more when fast-forwarding bots); a replay or a camera move only needs the latest frame
+  if (Replay.active) Replay.update(full);
+  else if (G.ev) { const steps = Math.max(1, Math.ceil(full / 0.05 - 1e-6)), n = G.timeScale > 1 ? 6 : 1, sdt = full * G.timeScale / (steps * n); for (let k = 0; k < steps * n; k++) G.ev && G.ev.update(sdt); }
+  Cine.update(full);
   dt = full;
   Crew.update(dt, t);
   if (G.timeScale > 1 && G.ev && G.ev.active && !G.ev.active.cpu) G.timeScale = 1;
@@ -720,7 +743,7 @@ function tick() {
     G.cer.top.forEach((pid, i) => { const a = G.athletes.get(pid); if (a) { a.blendTo(i === 0 || Math.sin(G.cer.t * 2 + i) > 0 ? POSES.cheer : POSES.stand, dt, 3); } });
     if (G.cer.t < 0.1 && !G.cer.cine) { World.conf.burst(P.x, 6, P.z, 4); cerFx(); }
     const ang = Math.sin(G.cer.t * 0.25) * 0.5;
-    World.camTo(V3(P.x - 1.6 + Math.sin(ang) * 10, 2.0, P.z - Math.cos(ang) * 10), V3(P.x - 1.6, 1.25, P.z), 1.2, 40);
+    World.camTo(C3(P.x - 1.6 + Math.sin(ang) * 10, 2.0, P.z - Math.cos(ang) * 10), C3(P.x - 1.6, 1.25, P.z), 1.2, 40);
     if (G.screen === 'results' && $('resNext').classList.contains('hidden') === false && !G.cer.cine && G.cer.t > 1) $('resNext').classList.add('pulse');
     if (G.cer.t > 6 && Math.random() < dt * 0.15) World.conf.burst(P.x, 7, P.z, 4);
     if (G.cer.t > 4 && Math.random() < dt * 0.5) World.vfx.firework(P.x + (Math.random() - 0.5) * 26, P.z + 8 + Math.random() * 5, 6 + Math.random() * 3);

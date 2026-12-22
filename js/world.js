@@ -17,7 +17,6 @@ const SITES = {
 
 const World = (() => {
   const canvas = document.getElementById('c');
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
   const lowGfx = /lowgfx/.test(location.search);
   /* graphics quality: 3 high, 2 medium, 1 low, 0 lowest. 'auto' starts phones and weak
      machines on medium and steps down at runtime if the frame rate can't keep up */
@@ -26,19 +25,25 @@ const World = (() => {
   const weak = (navigator.deviceMemory && navigator.deviceMemory <= 4) || (navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 4);
   const PREF_Q = { high: 3, medium: 2, low: 1 };
   let qLevel = lowGfx ? 1 : PREF_Q[gfxPref] != null ? PREF_Q[gfxPref] : (isPhone || weak) ? 2 : 3;
+  /* no level change ever recompiles a shader: levels only move pixel ratio, bloom, shadow map size,
+     shadow refresh rate (shN: every Nth frame, 0 = shadows cleared) and the crowd count */
   const QUAL = [
-    { pr: 0.75, sh: 0, fx: false, crowd: 0.35 },
-    { pr: 1, sh: 1024, fx: false, crowd: 0.55 },
-    { pr: 1, sh: 1024, fx: true, crowd: 0.8 },
-    { pr: 1.5, sh: 2048, fx: true, crowd: 1 }
+    { pr: 0.75, sh: 512, shN: 0, bloom: false, crowd: 0.35 },
+    { pr: 1, sh: 1024, shN: 2, bloom: false, crowd: 0.55 },
+    { pr: 1, sh: 1024, shN: 1, bloom: true, crowd: 0.8 },
+    { pr: 1.5, sh: 2048, shN: 1, bloom: true, crowd: 1 }
   ];
+  // with the post chain on, the scene is drawn into a multisampled target, so the canvas itself needs no MSAA
+  const wantFx = !lowGfx && qLevel >= 2 && !!(THREE.EffectComposer && THREE.UnrealBloomPass);
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: !wantFx, powerPreference: 'high-performance' });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, QUAL[qLevel].pr));
   renderer.setSize(innerWidth, innerHeight);
   renderer.outputEncoding = THREE.sRGBEncoding;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.0;
-  renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.enabled = true;            // never toggled: that would recompile every lit material
+  renderer.shadowMap.type = THREE.PCFShadowMap; // radius-widened PCF: close to the soft look at half the taps
+  renderer.shadowMap.autoUpdate = false;        // render() decides when the shadow map is redrawn
 
   const scene = new THREE.Scene();
   const FOG = 0xd9c9b0;
@@ -181,7 +186,6 @@ const World = (() => {
   const sky = new THREE.Mesh(new THREE.SphereGeometry(1200, 32, 16), skyMat);
   sky.frustumCulled = false; scene.add(sky);
   // environment map: a painted equirectangular sky/ground (robust, cheap)
-  const pmrem = new THREE.PMREMGenerator(renderer);
   const envTex = ctex(512, 256, (g, w, h) => {
     const gr = g.createLinearGradient(0, 0, 0, h);
     gr.addColorStop(0, '#3d6fb8'); gr.addColorStop(0.35, '#8fb3de'); gr.addColorStop(0.49, '#f2d6b0'); gr.addColorStop(0.5, '#7a6a55'); gr.addColorStop(0.62, '#4f5a3a'); gr.addColorStop(1, '#2e3524');
@@ -191,15 +195,17 @@ const World = (() => {
     const sx = w * 0.82, sy = h * 0.3; const sg = g.createRadialGradient(sx, sy, 0, sx, sy, 60); sg.addColorStop(0, 'rgba(255,245,220,1)'); sg.addColorStop(1, 'rgba(255,230,180,0)'); g.fillStyle = sg; g.fillRect(0, 0, w, h);
   }, 1, 1);
   envTex.mapping = THREE.EquirectangularReflectionMapping; envTex.wrapS = THREE.RepeatWrapping; envTex.wrapT = THREE.ClampToEdgeWrapping;
-  scene.environment = pmrem.fromEquirectangular(envTex).texture;
+  /* a mip-mapped cube rather than a PMREM cube-UV map: the same look with this soft painted sky, while every
+     lit material's shader compiles ~2.5x faster (the first-use stall) and samples 2 texels instead of 16 */
+  scene.environment = new THREE.WebGLCubeRenderTarget(128).fromEquirectangularTexture(renderer, envTex).texture;
   /* ---------- lights ---------- */
   const hemi = new THREE.HemisphereLight(0xcfe0ff, 0x6a5a3c, 0.5); scene.add(hemi);
   const sun = new THREE.DirectionalLight(0xffe0b5, 2.1);
   sun.castShadow = true;
-  sun.shadow.mapSize.setScalar(QUAL[qLevel].sh || 1024);
-  renderer.shadowMap.enabled = QUAL[qLevel].sh > 0;
+  sun.shadow.mapSize.setScalar(QUAL[qLevel].sh);
   const sc = sun.shadow.camera; sc.left = -34; sc.right = 34; sc.top = 34; sc.bottom = -34; sc.near = 10; sc.far = 400;
-  sun.shadow.bias = -0.0005; sun.shadow.normalBias = 0.03;
+  sun.shadow.bias = -0.0005; sun.shadow.normalBias = 0.03; sun.shadow.radius = 1.6;
+  let shHalf = 34;
   scene.add(sun); scene.add(sun.target);
   const focus = new THREE.Vector3();
 
@@ -444,16 +450,26 @@ const World = (() => {
   const crowdU = { uTime: { value: 0 }, uExcite: { value: 0.2 }, uWave: { value: 0 } };
   /* wind: a gusty strength from FastNoiseLite, shared by every flag */
   const wind = { uTime: { value: 0 }, uWind: { value: 0.4 }, n: FN(51, 0.08, 3) };
-  let crowdIM = null, crowdN = 0;
+  /* the crowd is split into stand sections (one InstancedMesh each, bounded so off-screen stands are
+     culled). Spectators only show faces a camera inside the bowl can see (no backs or undersides);
+     far sections swap to a lighter body that also drops the faces too small to read at that range */
+  const crowdSec = []; let crowdN = 0, crowdFrac = 1;
   {
-    const parts = [];
-    const box = (w, h, d, x, y, z, part) => { const g = new THREE.BoxGeometry(w, h, d); g.translate(x, y, z); const n = g.attributes.position.count; g.setAttribute('aPart', new THREE.Float32BufferAttribute(new Array(n).fill(part), 1)); g.deleteAttribute('uv'); return g; };
-    parts.push(box(0.44, 0.56, 0.3, 0, 0.42, 0, 0));          // torso
-    parts.push(box(0.36, 0.3, 0.5, 0, 0.14, 0.18, 0));        // thighs (seated)
-    parts.push(box(0.1, 0.46, 0.11, 0.27, 0.46, 0.02, 1));    // arms
-    parts.push(box(0.1, 0.46, 0.11, -0.27, 0.46, 0.02, 1));
-    parts.push(box(0.22, 0.26, 0.23, 0, 0.86, 0, 2));         // head
-    const geo = mergeGeos(parts);
+    // faces: 0 +x, 1 -x, 2 top, 3 bottom, 4 front (towards the track), 5 back
+    const box = (w, h, d, x, y, z, part, keep) => {
+      const g = new THREE.BoxGeometry(w, h, d); g.translate(x, y, z); const n = g.attributes.position.count;
+      g.setAttribute('aPart', new THREE.Float32BufferAttribute(new Array(n).fill(part), 1)); g.deleteAttribute('uv');
+      const src = g.index.array, idx = []; keep.forEach(f => { for (let k = 0; k < 6; k++) idx.push(src[f * 6 + k]); }); g.setIndex(idx);
+      return g;
+    };
+    const body = (lo) => mergeGeos([
+      box(0.44, 0.56, 0.3, 0, 0.42, 0, 0, [0, 1, 2, 4]),                          // torso
+      box(0.36, 0.3, 0.5, 0, 0.14, 0.18, 0, lo ? [2, 4] : [0, 1, 2, 4]),          // thighs (seated)
+      box(0.1, 0.46, 0.11, 0.27, 0.46, 0.02, 1, lo ? [0, 4] : [0, 1, 2, 4]),      // arms
+      box(0.1, 0.46, 0.11, -0.27, 0.46, 0.02, 1, lo ? [1, 4] : [0, 1, 2, 4]),
+      box(0.22, 0.26, 0.23, 0, 0.86, 0, 2, [0, 1, 2, 4])                          // head
+    ]);
+    const geoHi = body(false), geoLo = body(true);
     const seats = [];
     const tmp = { x: 0, z: 0 };
     for (let r = 0; r < B.rows; r++) {
@@ -470,13 +486,12 @@ const World = (() => {
           if (pos % 17 < 1.4) continue;               // aisles
           if (Math.random() > (lowGfx ? 0.6 : 0.8)) continue;
           const f = t / len; const nx = a.nx + (b.nx - a.nx) * f, nz = a.nz + (b.nz - a.nz) * f;
-          seats.push([ax + (bx - ax) * f, h, az + (bz - az) * f, Math.atan2(-nx, -nz)]);
+          seats.push([ax + (bx - ax) * f, h, az + (bz - az) * f, Math.atan2(-nx, -nz), i]);
         }
         acc += len;
       }
     }
     for (let i = seats.length - 1; i > 0; i--) { const j = (Math.random() * (i + 1)) | 0; const tq = seats[i]; seats[i] = seats[j]; seats[j] = tq; }
-    const N = seats.length;
     const mat = new THREE.MeshLambertMaterial({ color: 0x8c8c8c });
     mat.onBeforeCompile = sh => {
       Object.assign(sh.uniforms, crowdU);
@@ -498,24 +513,41 @@ const World = (() => {
           transformed.y+=isArm*max(ex*0.9*max(0.0,sin(uTime*5.0+ph)),wv)*0.55;
           transformed.x+=sin(uTime*0.8+ph)*0.025;`);
     };
-    const im = new THREE.InstancedMesh(geo, mat, N);
-    const aData = new Float32Array(N * 2);
     const d = new THREE.Object3D(); const col = new THREE.Color();
     const shirts = [0xd62828, 0xf77f00, 0xfcbf49, 0x1d3557, 0x457b9d, 0xffffff, 0x2a9d8f, 0x6a4c93, 0x111111, 0xe9c46a, 0xef476f, 0x06d6a0, 0x118ab2, 0x8d99ae, 0xffd166];
     // supporters sit together: a slow noise field picks each block's team colour, a second one decides who wears it
     const teamN = FN(71, 0.035, 1, 'Cellular'), wearN = FN(72, 0.09, 2);
     if (HAS_FNL) teamN.SetCellularReturnType(FastNoiseLite.CellularReturnType.CellValue);
-    for (let i = 0; i < N; i++) {
-      const s = seats[i]; d.position.set(s[0], s[1], s[2]); d.rotation.set(0, s[3], 0);
-      const sc = 0.9 + Math.random() * 0.18, wide = 0.92 + Math.random() * 0.2; d.scale.set(sc * wide, sc * (0.92 + Math.random() * 0.16), sc); d.updateMatrix();
-      const team = shirts[Math.floor((teamN.GetNoise(s[0], s[2] + s[1] * 3) * 0.5 + 0.5) * shirts.length) % shirts.length];
-      im.setMatrixAt(i, d.matrix); col.setHex(wearN.GetNoise(s[0], s[2] + s[1] * 3) > -0.1 && Math.random() < 0.8 ? team : shirts[(Math.random() * shirts.length) | 0]); col.multiplyScalar(0.75 + Math.random() * 0.3); im.setColorAt(i, col);
-      aData[i * 2] = Math.random(); aData[i * 2 + 1] = Math.atan2(s[2], s[0]);
+    // a geometry per section shares the body buffers and carries that section's own per-fan data
+    const view = (g, aD, sph) => { const v = new THREE.BufferGeometry(); for (const k in g.attributes) v.setAttribute(k, g.attributes[k]); v.setIndex(g.index); v.setAttribute('aData', aD); v.boundingSphere = sph; return v; };
+    const NS = 28, bins = Array.from({ length: NS }, () => []);
+    seats.forEach(s => bins[Math.min(NS - 1, (s[4] * NS / SB.length) | 0)].push(s));
+    bins.forEach(list => {
+      const n = list.length; if (!n) return;
+      const im = new THREE.InstancedMesh(geoHi, mat, n), aData = new Float32Array(n * 2), bb = new THREE.Box3();
+      list.forEach((s, i) => {
+        d.position.set(s[0], s[1], s[2]); d.rotation.set(0, s[3], 0); bb.expandByPoint(d.position);
+        const sc = 0.9 + Math.random() * 0.18, wide = 0.92 + Math.random() * 0.2; d.scale.set(sc * wide, sc * (0.92 + Math.random() * 0.16), sc); d.updateMatrix();
+        const team = shirts[Math.floor((teamN.GetNoise(s[0], s[2] + s[1] * 3) * 0.5 + 0.5) * shirts.length) % shirts.length];
+        im.setMatrixAt(i, d.matrix); col.setHex(wearN.GetNoise(s[0], s[2] + s[1] * 3) > -0.1 && Math.random() < 0.8 ? team : shirts[(Math.random() * shirts.length) | 0]); col.multiplyScalar(0.75 + Math.random() * 0.3); im.setColorAt(i, col);
+        aData[i * 2] = Math.random(); aData[i * 2 + 1] = Math.atan2(s[2], s[0]);
+      });
+      bb.max.y += 2; const sph = bb.getBoundingSphere(new THREE.Sphere()); sph.radius += 1.5;   // room for standing / waving
+      const aD = new THREE.InstancedBufferAttribute(aData, 2);
+      im.geometry = view(geoHi, aD, sph); im.userData.lo = view(geoLo, aD, sph); im.userData.hi = im.geometry; im.userData.n = n;
+      im.frustumCulled = true; scene.add(im); crowdSec.push(im); crowdN += n;   // InstancedMesh defaults to unculled
+    });
+  }
+  function setCrowd(frac) { crowdFrac = frac; let c = 0; crowdSec.forEach(im => { im.count = Math.round(im.userData.n * frac); c += im.count; }); World_crowdCount = c; }
+  setCrowd(QUAL[qLevel].crowd);
+  /* per frame: far sections (in screen terms, so a zoomed lens keeps the full body) use the light body */
+  const _v = new THREE.Vector3();
+  function crowdLod() {
+    const k = Math.tan(camera.fov * Math.PI / 360) / Math.tan(24 * Math.PI / 180), lim = 78 / k;
+    for (let i = 0; i < crowdSec.length; i++) {
+      const im = crowdSec[i], s = im.userData.hi.boundingSphere;
+      im.geometry = _v.copy(s.center).distanceTo(camera.position) - s.radius > lim ? im.userData.lo : im.userData.hi;
     }
-    geo.setAttribute('aData', new THREE.InstancedBufferAttribute(aData, 2));
-    im.frustumCulled = false; scene.add(im);
-    crowdIM = im; crowdN = N; im.count = Math.round(N * QUAL[qLevel].crowd);
-    World_crowdCount = im.count;
   }
 
   /* ---------- particles (confetti / sand) ---------- */
@@ -524,11 +556,11 @@ const World = (() => {
     const cols = [0xffd34d, 0xff4d6d, 0x4dd4ff, 0x7dff6b, 0xffffff, 0xc77dff].map(h => new THREE.Color(h));
     for (let i = 0; i < N; i++) { const k = cols[i % cols.length]; c[i * 3] = k.r; c[i * 3 + 1] = k.g; c[i * 3 + 2] = k.b; p[i * 3 + 1] = -100; }
     g.setAttribute('position', new THREE.BufferAttribute(p, 3)); g.setAttribute('color', new THREE.BufferAttribute(c, 3));
-    const m = new THREE.Points(g, new THREE.PointsMaterial({ size: 0.12, vertexColors: true })); m.frustumCulled = false; scene.add(m);
+    const m = new THREE.Points(g, new THREE.PointsMaterial({ size: 0.12, vertexColors: true })); m.frustumCulled = false; m.visible = false; scene.add(m);
     let on = false;
     return {
-      burst(x, y, z, spread = 6) { on = true; for (let i = 0; i < N; i++) { p[i * 3] = x + rnd(-spread, spread); p[i * 3 + 1] = y + rnd(0, 8); p[i * 3 + 2] = z + rnd(-spread, spread); v[i * 3] = rnd(-0.5, 0.5); v[i * 3 + 1] = rnd(-1.6, -0.6); v[i * 3 + 2] = rnd(-0.5, 0.5); } },
-      stop() { on = false; for (let i = 0; i < N; i++) p[i * 3 + 1] = -100; g.attributes.position.needsUpdate = true; },
+      burst(x, y, z, spread = 6) { on = m.visible = true; for (let i = 0; i < N; i++) { p[i * 3] = x + rnd(-spread, spread); p[i * 3 + 1] = y + rnd(0, 8); p[i * 3 + 2] = z + rnd(-spread, spread); v[i * 3] = rnd(-0.5, 0.5); v[i * 3 + 1] = rnd(-1.6, -0.6); v[i * 3 + 2] = rnd(-0.5, 0.5); } },
+      stop() { on = m.visible = false; for (let i = 0; i < N; i++) p[i * 3 + 1] = -100; g.attributes.position.needsUpdate = true; },
       update(dt, t) { if (!on) return; for (let i = 0; i < N; i++) { p[i * 3] += (v[i * 3] + Math.sin(t * 3 + i) * 0.4) * dt; p[i * 3 + 1] = Math.max(0.02, p[i * 3 + 1] + v[i * 3 + 1] * dt); p[i * 3 + 2] += (v[i * 3 + 2] + Math.cos(t * 2.5 + i) * 0.4) * dt; } g.attributes.position.needsUpdate = true; }
     };
   })();
@@ -537,10 +569,10 @@ const World = (() => {
     for (let i = 0; i < N; i++) p[i * 3 + 1] = -100;
     g.setAttribute('position', new THREE.BufferAttribute(p, 3));
     const mat = new THREE.PointsMaterial({ size: 0.09, color: 0xe0c28f, transparent: true, opacity: 0.9 });
-    const m = new THREE.Points(g, mat); m.frustumCulled = false; scene.add(m); let life = 0;
+    const m = new THREE.Points(g, mat); m.frustumCulled = false; m.visible = false; scene.add(m); let life = 0;
     return {
-      burst(x, y, z, col = 0xe0c28f) { mat.color.setHex(col); life = 1.4; for (let i = 0; i < N; i++) { p[i * 3] = x; p[i * 3 + 1] = y + 0.05; p[i * 3 + 2] = z; v[i * 3] = rnd(-1.5, 2.5); v[i * 3 + 1] = rnd(0.5, 3); v[i * 3 + 2] = rnd(-1.5, 1.5); } },
-      update(dt) { if (life <= 0) return; life -= dt; mat.opacity = Math.max(0, life / 1.4); for (let i = 0; i < N; i++) { v[i * 3 + 1] -= 9.8 * dt; p[i * 3] += v[i * 3] * dt; p[i * 3 + 1] = Math.max(0.02, p[i * 3 + 1] + v[i * 3 + 1] * dt); p[i * 3 + 2] += v[i * 3 + 2] * dt; } g.attributes.position.needsUpdate = true; if (life <= 0) for (let i = 0; i < N; i++) p[i * 3 + 1] = -100; }
+      burst(x, y, z, col = 0xe0c28f) { mat.color.setHex(col); life = 1.4; m.visible = true; for (let i = 0; i < N; i++) { p[i * 3] = x; p[i * 3 + 1] = y + 0.05; p[i * 3 + 2] = z; v[i * 3] = rnd(-1.5, 2.5); v[i * 3 + 1] = rnd(0.5, 3); v[i * 3 + 2] = rnd(-1.5, 1.5); } },
+      update(dt) { if (life <= 0) return; life -= dt; mat.opacity = Math.max(0, life / 1.4); for (let i = 0; i < N; i++) { v[i * 3 + 1] -= 9.8 * dt; p[i * 3] += v[i * 3] * dt; p[i * 3 + 1] = Math.max(0.02, p[i * 3 + 1] + v[i * 3 + 1] * dt); p[i * 3 + 2] += v[i * 3 + 2] * dt; } g.attributes.position.needsUpdate = true; if (life <= 0) { m.visible = false; for (let i = 0; i < N; i++) p[i * 3 + 1] = -100; } }
     };
   })();
 
@@ -557,11 +589,11 @@ const World = (() => {
           ? `varying vec4 vC; void main(){ float r=length(gl_PointCoord-0.5); if(r>0.5) discard; float core=smoothstep(0.32,0.0,r); gl_FragColor=vec4(mix(vC.rgb*1.25, vec3(1.0,1.0,0.92), core*0.55), smoothstep(0.5,0.3,r)*vC.a); }`
           : `varying vec4 vC; void main(){ vec2 d=abs(gl_PointCoord-0.5); if(max(d.x,d.y*1.6)>0.5) discard; gl_FragColor=vec4(vC.rgb, vC.a); }`
       });
-      const pts = new THREE.Points(g, m); pts.frustumCulled = false; scene.add(pts);
+      const pts = new THREE.Points(g, m); pts.frustumCulled = false; pts.visible = false; scene.add(pts);
       // per particle: vx vy vz life max drag grav flutter kind
-      return { N, P, C, Z, g, m, V: new Float32Array(N * 9), live: 0, next: 0 };
+      return { N, P, C, Z, g, m, pts, V: new Float32Array(N * 9), live: 0, next: 0 };
     };
-    const sp = mk(2400, true), cf = mk(1200, false);
+    const sp = mk(2400, true), cf = mk(1200, false), both = [sp, cf];
     const PAL = [[1, 0.83, 0.3], [1, 0.3, 0.42], [0.3, 0.83, 1], [0.49, 1, 0.42], [1, 1, 1], [0.78, 0.49, 1], [1, 0.55, 0.2]];
     const rockets = [], gerbs = [];
     function emit(S, x, y, z, vx, vy, vz, life, col, size, drag, grav, flut = 0, kind = 0) {
@@ -590,7 +622,7 @@ const World = (() => {
       },
       /* stage fountain of sparks (podium pyro) */
       fountain(x, y, z, secs = 3) { gerbs.push({ x, y, z, t: secs, acc: 0 }); sp.live = Math.max(sp.live, secs + 1.2); },
-      clear() { gerbs.length = 0; [sp, cf].forEach(S => { for (let i = 0; i < S.N; i++) S.P[i * 3 + 1] = -500; S.live = 0; S.g.attributes.position.needsUpdate = true; }); rockets.length = 0; },
+      clear() { gerbs.length = 0; both.forEach(S => { for (let i = 0; i < S.N; i++) S.P[i * 3 + 1] = -500; S.live = 0; S.pts.visible = false; S.g.attributes.position.needsUpdate = true; }); rockets.length = 0; },
       update(dt, tt) {
         for (let k = gerbs.length - 1; k >= 0; k--) {
           const q = gerbs[k]; q.t -= dt; q.acc += dt * 110;
@@ -603,9 +635,10 @@ const World = (() => {
           if (Math.random() < 0.9) emit(sp, r.x + (Math.random() - 0.5) * 0.1, r.y, r.z + (Math.random() - 0.5) * 0.1, (Math.random() - 0.5) * 0.6, -1, (Math.random() - 0.5) * 0.6, 0.5, [1, 0.75, 0.45], 0.3, 1, 2, 0, 0);
           if (r.vy < 1.5) { burst(r.x, r.y, r.z, r.col); rockets.splice(k, 1); }
         }
-        [sp, cf].forEach(S => {
-          if (S.live <= 0 && !rockets.length && !gerbs.length) return;
-          S.live -= dt; const P = S.P, V = S.V, C = S.C;
+        for (let s = 0; s < 2; s++) {
+          const S = both[s];
+          if (S.live <= 0 && !rockets.length && !gerbs.length) { if (S.pts.visible) { S.pts.visible = false; for (let i = 0; i < S.N; i++) { S.V[i * 9 + 3] = 0; S.P[i * 3 + 1] = -500; } S.g.attributes.position.needsUpdate = true; } continue; }
+          S.pts.visible = true; S.live -= dt; const P = S.P, V = S.V, C = S.C;
           for (let i = 0; i < S.N; i++) {
             const o = i * 9; if (V[o + 3] <= 0) continue;
             V[o + 3] -= dt; if (V[o + 3] <= 0) { P[i * 3 + 1] = -500; continue; }
@@ -617,7 +650,7 @@ const World = (() => {
             C[i * 4 + 3] = V[o + 8] === 1 ? lf * (0.75 + 0.25 * Math.sin(tt * 40 + i)) : V[o + 8] === 2 ? Math.min(1, lf * 3) : lf;
           }
           S.g.attributes.position.needsUpdate = true; S.g.attributes.aC.needsUpdate = true; S.g.attributes.aS.needsUpdate = true;
-        });
+        }
       },
       resize() { sp.m.uniforms.uPx.value = cf.m.uniforms.uPx.value = innerHeight; }
     };
@@ -705,6 +738,26 @@ const World = (() => {
     im.frustumCulled = false; scene.add(im);
   }
 
+  /* ---------- static batching: scenery that never moves is merged per material (one draw call instead of
+     dozens of lines, signs and panels) and taken out of the per-frame matrix update ---------- */
+  {
+    scene.updateMatrixWorld(true);
+    const skip = new Set([sky, podium]), groups = new Map();
+    const consider = m => {
+      if (!m.isMesh || m.isInstancedMesh || m.isSkinnedMesh || m.children.length || !m.geometry.index || skip.has(m)) return;
+      const k = m.material.uuid + '|' + Object.keys(m.geometry.attributes).sort().join() + '|' + m.castShadow + m.receiveShadow;
+      (groups.get(k) || groups.set(k, []).get(k)).push(m);
+    };
+    scene.children.slice().forEach(o => { if (skip.has(o)) return; if (o.isMesh) consider(o); else if (o.isGroup) o.children.slice().forEach(consider); });
+    groups.forEach(list => {
+      if (list.length < 2) return;
+      const geos = list.map(m => { const g = m.geometry.clone().applyMatrix4(m.matrixWorld), out = new THREE.BufferGeometry(); Object.keys(m.geometry.attributes).sort().forEach(k => out.setAttribute(k, g.attributes[k])); out.setIndex(g.index); return out; });
+      const mm = new THREE.Mesh(mergeGeos(geos), list[0].material); mm.castShadow = list[0].castShadow; mm.receiveShadow = list[0].receiveShadow;
+      list.forEach(m => m.parent.remove(m)); scene.add(mm);
+    });
+    scene.children.forEach(o => { if (o !== sky && o !== podium && !o.isLight && o !== sun.target) o.traverse(c => { c.updateMatrix(); c.matrixAutoUpdate = false; }); });
+  }
+
   /* ---------- camera rig ---------- */
   const rig = { pos: new THREE.Vector3(30, 14, 20), look: new THREE.Vector3(0, 1, 40), cpos: new THREE.Vector3(30, 14, 20), clook: new THREE.Vector3(0, 1, 40), k: 3, fov: 48, lock: false, roll: 0 };
   function camTo(pos, look, k = 3, fov) { if (rig.lock) return; rig.pos.copy(pos); rig.look.copy(look); rig.k = k; if (fov) rig.fov = fov; }
@@ -729,13 +782,15 @@ const World = (() => {
       composer = new THREE.EffectComposer(renderer, rt);
       renderPass = new THREE.RenderPass(scene, camera); composer.addPass(renderPass);
       bloom = new THREE.UnrealBloomPass(new THREE.Vector2(sz.x / 2, sz.y / 2), 0.38, 0.55, 1.15); composer.addPass(bloom);
+      /* the bloom's own full-screen additive copy is skipped: the grade pass adds the bloom texture itself */
+      const fq = bloom.fsQuad, fqr = fq.render.bind(fq); fq.render = r => { if (fq.material !== bloom.materialCopy) fqr(r); };
       grade = new THREE.ShaderPass({
-        uniforms: { tDiffuse: { value: null }, exposure: { value: 0.82 }, vig: { value: 0.45 }, sat: { value: 1.2 }, time: { value: 0 }, flash: { value: 0 } },
+        uniforms: { tDiffuse: { value: null }, tBloom: { value: bloom.renderTargetsHorizontal[0].texture }, bloomK: { value: 1 }, exposure: { value: 0.82 }, vig: { value: 0.45 }, sat: { value: 1.2 }, time: { value: 0 }, flash: { value: 0 } },
         vertexShader: 'varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);} ',
-        fragmentShader: `uniform sampler2D tDiffuse; uniform float exposure, vig, sat, time, flash; varying vec2 vUv;
+        fragmentShader: `uniform sampler2D tDiffuse, tBloom; uniform float bloomK, exposure, vig, sat, time, flash; varying vec2 vUv;
           vec3 aces(vec3 x){ return clamp((x*(2.51*x+0.03))/(x*(2.43*x+0.59)+0.14),0.0,1.0); }
           float hash(vec2 p){ return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453); }
-          void main(){ vec3 c = texture2D(tDiffuse, vUv).rgb * exposure;
+          void main(){ vec3 c = (texture2D(tDiffuse, vUv).rgb + texture2D(tBloom, vUv).rgb * bloomK) * exposure;
             c = aces(c);
             c = pow(c, vec3(1.0/2.2));
             float l = dot(c, vec3(0.299,0.587,0.114)); c = mix(vec3(l), c, sat);
@@ -748,57 +803,54 @@ const World = (() => {
       composer.addPass(grade);
       renderer.toneMapping = THREE.NoToneMapping; renderer.outputEncoding = THREE.LinearEncoding;
       skyMat.uniforms.uLin.value = 1;
-      scene.traverse(o => { if (o.material) [].concat(o.material).forEach(m => m.needsUpdate = true); });
-    } catch (e) { console.warn('post-processing off', e); composer = null; }
+      recompileAll();
+    } catch (e) { console.warn('post-processing off', e); composer = bloom = grade = null; }
   }
-  setupFX();
-  let fxOn = !!composer;
   const recompileAll = () => scene.traverse(o => { if (o.material) [].concat(o.material).forEach(m => m.needsUpdate = true); });
-  function setFx(on) {
-    if (!composer || fxOn === on) return false;
-    fxOn = on;
-    renderer.toneMapping = on ? THREE.NoToneMapping : THREE.ACESFilmicToneMapping;
-    renderer.outputEncoding = on ? THREE.LinearEncoding : THREE.sRGBEncoding;
-    skyMat.uniforms.uLin.value = on ? 1 : 0;
-    return true;
-  }
-  function setQuality(q) {
-    q = Math.max(0, Math.min(3, q)); const c = QUAL[q]; qLevel = q; let recompile = false;
+  setupFX();
+  function setBloom(on) { if (!bloom) return; bloom.enabled = on; grade.uniforms.bloomK.value = on ? 1 : 0; }
+  /* shadows: redrawn every shN-th frame; shN 0 leaves the map cleared (no shadows, no shader change) */
+  let shN = QUAL[qLevel].shN, shF = 0, shDirty = true;
+  const noCasters = new THREE.Scene();
+  function clearShadow() { renderer.shadowMap.needsUpdate = true; renderer.shadowMap.render([sun], noCasters, camera); renderer.shadowMap.needsUpdate = false; }
+  function setQuality(q, user) {
+    q = Math.max(0, Math.min(3, q)); const c = QUAL[q]; qLevel = q;
     const pr = Math.min(window.devicePixelRatio || 1, c.pr);
     if (Math.abs(pr - renderer.getPixelRatio()) > 0.01) { renderer.setPixelRatio(pr); if (composer) composer.setPixelRatio(pr); resize(); }
-    const sh = c.sh > 0;
-    if (renderer.shadowMap.enabled !== sh) { renderer.shadowMap.enabled = sh; recompile = true; }
-    if (sh && sun.shadow.mapSize.x !== c.sh) { sun.shadow.mapSize.setScalar(c.sh); if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; } }
-    if (setFx(c.fx)) recompile = true;
-    if (crowdIM) { crowdIM.count = Math.round(crowdN * c.crowd); World_crowdCount = crowdIM.count; }
-    if (recompile) recompileAll();
-    wd.cool = 3; wd.t = wd.n = 0;
+    if (sun.shadow.mapSize.x !== c.sh) { sun.shadow.mapSize.setScalar(c.sh); if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; } }
+    shN = c.shN; shDirty = true; if (!shN) clearShadow();
+    // only a menu choice may build the post chain late (a one-off recompile); the watchdog never does
+    if (user && c.bloom && !composer) setupFX();
+    setBloom(c.bloom);
+    setCrowd(c.crowd);
+    wd.cool = 2; wd.t = 0; wd.ema = 16.7; wd.slow = 0; wd.good = 0;
   }
-  /* frame-rate watchdog (auto only). Steps down after two slow 2-second windows in a row.
-     Windows under 8 fps or with long gaps are a hidden/backgrounded/occluded page, not real
-     load, and are ignored. A step down gets one retry at the higher level later; failing
-     again there makes the lower level stick for the session. */
-  const wd = { t: 0, n: 0, slow: 0, good: 0, cool: 4, tried: {}, ceil: 3 };
+  /* frame-rate watchdog (auto only). Keeps a rolling average of real frame time and decides twice a
+     second: clearly slow (under ~30 fps) steps down after 1 s, mildly slow (under ~45) after 2 s;
+     stepping up needs 15 s of a steady 57+ fps and never happens during a cutscene. Long gaps are
+     stalls or a hidden page, not load, and are ignored. A step down gets one retry at the higher
+     level later; failing again there makes the lower level stick for the session. */
+  const wd = { ema: 16.7, t: 0, slow: 0, good: 0, cool: 4, tried: {}, ceil: 3 };
   function watch(rawMs) {
     if (gfxPref !== 'auto' || lowGfx) return 0;
-    if (document.hidden || rawMs > 300) { wd.t = wd.n = 0; return 0; }
+    if (document.hidden || rawMs > 250) { wd.t = 0; return 0; }
     if (wd.cool > 0) { wd.cool -= rawMs / 1000; return 0; }
-    wd.t += rawMs; wd.n++;
-    if (wd.t < 2000) return 0;
-    const fps = wd.n * 1000 / wd.t; wd.t = wd.n = 0;
-    if (fps < 8) { wd.slow = 0; return 0; }
-    if (fps < 45) {
+    wd.ema += (rawMs - wd.ema) * 0.06; wd.t += rawMs;
+    if (wd.t < 500) return 0;
+    wd.t = 0; const ms = wd.ema;
+    if (ms > 125) { wd.slow = wd.good = 0; return 0; }   // under 8 fps: throttled / occluded page
+    if (ms > 22) {
       wd.good = 0;
-      if (++wd.slow >= 2 && qLevel > 0) { wd.slow = 0; if (wd.tried[qLevel]) wd.ceil = qLevel - 1; setQuality(qLevel - 1); return -1; }
+      if (++wd.slow >= (ms > 33 ? 2 : 4) && qLevel > 0) { if (wd.tried[qLevel]) wd.ceil = qLevel - 1; setQuality(qLevel - 1); return -1; }
     } else {
       wd.slow = 0;
-      if (fps > 57 && qLevel < wd.ceil && !wd.tried[qLevel + 1] && ++wd.good >= 8) { wd.good = 0; wd.tried[qLevel + 1] = true; setQuality(qLevel + 1); return 1; }
+      if (ms < 17.6 && qLevel < wd.ceil && !wd.tried[qLevel + 1] && !(window.Cine && Cine.active) && ++wd.good >= 30) { wd.tried[qLevel + 1] = true; setQuality(qLevel + 1); return 1; }
     }
     return 0;
   }
   const gfx = {
     get pref() { return gfxPref; },
-    set pref(v) { gfxPref = v; try { localStorage.setItem('mr_gfx', v); } catch (e) { } wd.tried = {}; wd.ceil = 3; setQuality(PREF_Q[v] != null ? PREF_Q[v] : (isPhone || weak) ? 2 : 3); },
+    set pref(v) { gfxPref = v; try { localStorage.setItem('mr_gfx', v); } catch (e) { } wd.tried = {}; wd.ceil = 3; setQuality(PREF_Q[v] != null ? PREF_Q[v] : (isPhone || weak) ? 2 : 3, true); },
     get level() { return qLevel; }, watch, setQuality
   };
   function resize() {
@@ -814,14 +866,38 @@ const World = (() => {
     const src = renderer.domElement, sw = src.width, sh = src.height, ar = canvas2d.width / canvas2d.height;
     photoCam.aspect = sw / sh; photoCam.updateProjectionMatrix();
     photoCam.position.set(x, 2.6, TR.R1 - 16); photoCam.lookAt(x, 0.9, TR.laneZ(3.5));
-    if (composer && fxOn) { renderPass.camera = photoCam; composer.render(); renderPass.camera = camera; }
-    else renderer.render(scene, photoCam);
+    draw(photoCam);
     let cw = sw, ch = sw / ar; if (ch > sh) { ch = sh; cw = sh * ar; }
     canvas2d.getContext('2d').drawImage(src, (sw - cw) / 2, (sh - ch) / 2, cw, ch, 0, 0, canvas2d.width, canvas2d.height);
     render();
   }
-  /* compile every material up front so nothing stalls the first time it comes into view */
-  function warm() { try { renderer.compile(scene, camera); } catch (e) { } }
+  /* compile every material up front so nothing stalls the first time it comes into view: the main
+     programs (renderer.compile), plus one tiny off-screen pass that draws every new object unculled and
+     shown, which builds its shadow-depth variant and uploads its textures. Objects already warmed with
+     the same material are skipped, so calling this again with nothing new costs one scene walk */
+  const warmRT = new THREE.WebGLRenderTarget(4, 4), warmed = new WeakMap();
+  let fxWarm = false;
+  function warm(root) {
+    const fresh = [];
+    (root || scene).traverse(o => { if (o.material && warmed.get(o) !== o.material) fresh.push(o); });
+    if (!fresh.length && fxWarm) return 0;
+    const p0 = renderer.info.programs.length, shown = [], unc = [];
+    try {
+      renderer.compile(scene, camera);
+      for (const o of fresh) {
+        if (o.frustumCulled) { o.frustumCulled = false; unc.push(o); }
+        for (let p = o; p && p !== scene; p = p.parent) if (!p.visible) { p.visible = true; shown.push(p); }
+      }
+      const rt = renderer.getRenderTarget(); warmRT.texture.encoding = renderer.outputEncoding;
+      renderer.shadowMap.needsUpdate = true; renderer.setRenderTarget(warmRT); renderer.render(scene, camera); renderer.setRenderTarget(rt);
+      if (composer && !fxWarm) composer.render();
+      fxWarm = true;
+    } catch (e) { console.warn('warm', e); }
+    shown.forEach(p => p.visible = false); unc.forEach(o => o.frustumCulled = true);
+    fresh.forEach(o => warmed.set(o, o.material));
+    shDirty = true; if (!shN) clearShadow();
+    return renderer.info.programs.length - p0;
+  }
   let flashV = 0;
   function whiteFlash(v = 0.6) { flashV = Math.max(flashV, v); }
 
@@ -840,9 +916,11 @@ const World = (() => {
     }
     if (Math.abs(camera.fov - rig.fov) > 0.05) { camera.fov += (rig.fov - camera.fov) * a; camera.updateProjectionMatrix(); }
     sky.position.copy(camera.position);
-    // shadow follows focus
+    // shadow follows focus; its box shrinks for close shots (sharper, fewer casters) and grows for wide ones
     focus.copy(rig.clook); focus.y = 0;
     sun.target.position.copy(focus); sun.position.copy(focus).addScaledVector(SUN, 150);
+    const hs = Math.min(34, Math.max(20, rig.cpos.distanceTo(rig.clook) * 1.1 + 8));
+    if (Math.abs(hs - shHalf) > 0.25) { shHalf += (hs - shHalf) * Math.min(1, dt * 2); sc.left = sc.bottom = -shHalf; sc.right = sc.top = shHalf; sc.updateProjectionMatrix(); }
     // crowd
     crowd.target = Math.max(0.18, crowd.target - dt * 0.12);
     const ex = crowdU.uExcite.value; crowdU.uExcite.value = ex + (crowd.target - ex) * Math.min(1, dt * 2.5);
@@ -872,8 +950,13 @@ const World = (() => {
       });
     });
   }
-  function render() { if (composer && fxOn) composer.render(); else renderer.render(scene, camera); }
+  function draw(cam) {
+    const sm = renderer.shadowMap;
+    sm.needsUpdate = shN > 0 && (shDirty || ++shF >= shN); if (sm.needsUpdate) { shF = 0; shDirty = false; }
+    if (composer) { renderPass.camera = cam; composer.render(); renderPass.camera = camera; } else renderer.render(scene, cam);
+  }
+  function render() { crowdLod(); draw(camera); }
 
-  return { renderer, scene, camera, ctex, update, render, camTo, camSnap, setCam, rig, excite, mexicanWave, drawScreen, snapPhoto, whiteFlash, warm, judgeLights, podium, conf, puff, crowdU, vfx: fx, shake, toon, get fx() { return !!composer && fxOn; }, gfx, free, share, get time() { return t; } };
+  return { renderer, scene, camera, ctex, update, render, camTo, camSnap, setCam, rig, excite, mexicanWave, drawScreen, snapPhoto, whiteFlash, warm, judgeLights, podium, conf, puff, crowdU, vfx: fx, shake, toon, get fx() { return !!composer; }, gfx, free, share, get time() { return t; } };
 })();
 var World_adTex, World_crowdCount;

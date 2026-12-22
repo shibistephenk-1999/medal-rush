@@ -166,7 +166,7 @@ class TripleJumpEv extends RunupEv {
     if (f.landed) {
       f.lt += dt; ath.g.position.y = 0;
       ath.blendTo(f.lt > 0.9 ? (f.foul ? POSES.sad : POSES.cheer) : POSES.ljLand, dt, 3);
-      World.camTo(V3(f.xe - 1, 2.6, this.z - 6), V3(f.xe - 0.5, 0.4, this.z), 2, 45);
+      World.camTo(C3(f.xe - 1, 2.6, this.z - 6), C3(f.xe - 0.5, 0.4, this.z), 2, 45);
       if (c) { c.meterShow(false); c.status(f.foul ? 'Foul - over the board' : `<b>${f.meas.toFixed(2)} m</b>`); }
       return;
     }
@@ -176,7 +176,7 @@ class TripleJumpEv extends RunupEv {
     const x = f.sx + f.L * uu;
     ath.g.position.set(x, 4 * H * uu * (1 - uu), this.z);
     if (i < 2) ath.blendTo(u >= 0.92 ? POSES.tjStep : POSES.tjHop, dt, 9); else ath.blendTo(u < 0.65 ? POSES.ljAir : POSES.ljLand, dt, u < 0.65 ? 7 : 10);
-    World.camTo(V3(x - 2.5, 2.2, this.z - 7.5), V3(x + 2, 0.8, this.z), 4, 45);
+    World.camTo(C3(x - 2.5, 2.2, this.z - 7.5), C3(x + 2, 0.8, this.z), 4, 45);
     if (i < 2) {
       const owned = this.ctx.isOwner(s.p);
       if (owned && f.q[i + 1] == null && f.sentQ !== i) {
@@ -199,7 +199,7 @@ class TripleJumpEv extends RunupEv {
   }
   replayAtt(s) {
     const R = this.rec, a = s.p.ath;
-    Replay.play(R, R.marks.rel - 0.6, R.marks.land + 0.25, 0.55, u => ({ p: V3(a.g.position.x - 3 + u * 2, 1.2, this.z - 7.5), l: V3(a.g.position.x + 1, a.g.position.y + 0.8, this.z), fov: 42 }), null);
+    Replay.play(R, R.marks.rel - 0.6, R.marks.land + 0.25, 0.55, u => ({ p: C3(a.g.position.x - 3 + u * 2, 1.2, this.z - 7.5), l: C3(a.g.position.x + 1, a.g.position.y + 0.8, this.z), fov: 42 }), null);
   }
 }
 
@@ -231,11 +231,11 @@ class ThrowEv extends RunupEv {
     this.lineup();
     const T = this.T, s = this.st = { p, ph: 'ready', P: 0, Q: 0, m: 0, a: -Math.PI / 2, bt: 0, at: 0, x: T.x, fl: null };
     rhyReset(s);
-    this.rec = new Rec([p.ath], this.extras);
+    this.rec = Rec.reuse(this.rec, [p.ath], this.extras);
     p.ath.g.position.set(T.x - 0.9, 0, T.z); p.ath.face(this.kind === 'shot' ? -Math.PI / 2 : -Math.PI / 2); p.ath.setPose(POSES.ready);
     this.imp.visible = true; this.imp.rotation.set(0, 0, 0);
     if (p.brain) { p.brain.reset(1.0); p.brain.aimM = clamp(this.optAng / 80 + (this.rnd() - 0.5) * 0.3 * (1.2 - p.skill), 0.05, 0.95); }
-    World.camTo(V3(T.x + 2.2, 1.9, T.z - 2.2), V3(T.x - 0.6, 1.1, T.z), 2, 50);
+    World.camTo(C3(T.x + 2.2, 1.9, T.z - 2.2), C3(T.x - 0.6, 1.1, T.z), 2, 50);
   }
   toBuild(s) { s.ph = 'build'; s.bt = 0; }
   input(p, kind, down, ts) {
@@ -288,7 +288,7 @@ class ThrowEv extends RunupEv {
     } else this.flight(s, dt);
     this.carry(s);
     // camera before release
-    if (s.ph !== 'air') World.camTo(V3(T.x + 2.2, 1.9, T.z - 2.2), V3(T.x - 0.6, 1.1, T.z), 2, 50);
+    if (s.ph !== 'air') World.camTo(C3(T.x + 2.2, 1.9, T.z - 2.2), C3(T.x - 0.6, 1.1, T.z), 2, 50);
     // HUD
     const c = this.card;
     if (c) {
@@ -325,21 +325,21 @@ class ThrowEv extends RunupEv {
       I.position.set(x, Math.max(0.06, y), z);
       if (this.kind === 'discus') I.rotation.y += dt * 25;
       if (this.kind === 'hammer') I.lookAt(x - 1, y + (u < 0.5 ? -0.3 : 0.3), z);
-      if (x > T.x + 7) World.camTo(V3(x - 9, y + 3, T.z - 11), V3(x + 2, y * 0.75, z), 3.5, 46); else World.camTo(V3(T.x - 0.8, 1.9, T.z - 1.4), V3(x + 6, y, z), 4, 50);
+      if (x > T.x + 7) World.camTo(C3(x - 9, y + 3, T.z - 11), C3(x + 2, y * 0.75, z), 3.5, 46); else World.camTo(C3(T.x - 0.8, 1.9, T.z - 1.4), C3(x + 6, y, z), 4, 50);
       if (u >= 1) {
         f.landed = true; f.lt = 0; I.position.y = 0.06;
         World.puff.burst(x, 0, z, 0x6b5a3a); Audio2.thud();
-        if (!f.foul) { const fl = new THREE.Group(); const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 1.2, 6), new THREE.MeshStandardMaterial({ color: 0xffffff })); pole.position.y = 0.6; fl.add(pole); const flag = new THREE.Mesh(new THREE.PlaneGeometry(0.4, 0.28), new THREE.MeshStandardMaterial({ color: s.p.color, side: THREE.DoubleSide })); flag.position.set(0.2, 1.05, 0); fl.add(flag); fl.position.set(x, 0, z + 0.5); World.scene.add(fl); this.objs.push(fl); }
+        if (!f.foul) { const fl = distFlag(s.p.color); fl.position.set(x, 0, z + 0.5); World.scene.add(fl); this.objs.push(fl); }
         this.finishAttempt(s, f.foul ? '🚩 OUT OF SECTOR' : f.meas.toFixed(2) + ' m', !f.foul);
       }
-    } else { f.lt += dt; World.camTo(V3(I.position.x - 3, 2.6, I.position.z - 7), V3(I.position.x, 0.4, I.position.z), 2, 45); }
+    } else { f.lt += dt; World.camTo(C3(I.position.x - 3, 2.6, I.position.z - 7), C3(I.position.x, 0.4, I.position.z), 2, 45); }
     if (this.card) { this.card.meterShow(false); this.card.status(f.landed ? (f.foul ? 'Foul - out of the sector' : `<b>${f.meas.toFixed(2)} m</b> (angle ${f.ang.toFixed(0)}°)`) : 'In flight…'); }
   }
   replayAtt(s) {
     const R = this.rec, t0 = R.marks.rel, I = this.imp, T = this.T;
     Replay.play(R, t0 - 1.2, t0 + 1.6, 0.45, u => u < 0.5
-      ? { p: V3(T.x + 2.3, 1.3, T.z - 1.9), l: V3(T.x - 0.3, 1.2, T.z), fov: 46 }
-      : { p: V3(I.position.x - 5, I.position.y + 1.5, T.z - 5), l: V3(I.position.x + 1, I.position.y, I.position.z), fov: 44 }, null);
+      ? { p: C3(T.x + 2.3, 1.3, T.z - 1.9), l: C3(T.x - 0.3, 1.2, T.z), fov: 46 }
+      : { p: C3(I.position.x - 5, I.position.y + 1.5, T.z - 5), l: C3(I.position.x + 1, I.position.y, I.position.z), fov: 44 }, null);
   }
   packState() { const s = this.st; if (!s || !this.ctx.isOwner(s.p) || s.ph === 'air') return {}; return { [s.p.id]: [THR_PH.indexOf(s.ph), +s.Q.toFixed(3), +s.m.toFixed(3), +s.bt.toFixed(2), +(s.needle || 0).toFixed(2)] }; }
   applyState(id, a) { const s = this.st; if (!s || s.p.id !== id || this.ctx.isOwner(s.p) || s.ph === 'air') return; s.ph = THR_PH[a[0]] || s.ph; s.Q = a[1]; s.m = a[2]; s.bt = a[3]; s.needle = a[4]; }
@@ -365,7 +365,7 @@ class BarEv extends TurnEv {
     this.lineup();
     ctx.hud.title(this.name);
     World.drawScreen(this.name, parts.map(p => [p.name, '']), 'The bar goes up - 3 tries per height');
-    World.camTo(V3(this.barX - 6, 2.4, this.z - 9), V3(this.barX, 1.5, this.z), 2, 45); World.camSnap();
+    World.camTo(C3(this.barX - 6, 2.4, this.z - 9), C3(this.barX, 1.5, this.z), 2, 45); World.camSnap();
     this.playIntro({ x: this.barX, z: this.z, a0: -1.6, sub: '3 tries per height · last one standing',
       sweep: { fov: 34, p0: V3(this.barX + 5, 0.8, this.z - 4), p1: V3(this.barX + 3, 1.2, this.z - 3), l0: V3(this.barX, this.bar.position.y, this.z), l1: V3(this.barX - 2, this.bar.position.y, this.z) },
       wide: { fov: 40, p0: V3(this.start - 6, 2.6, this.z - 5), p1: V3(this.start - 4, 2.2, this.z - 4), l0: V3(this.start + 2, 1.0, this.z + 3), l1: V3(this.start + 2, 1.1, this.z + 3) } });
@@ -406,7 +406,7 @@ class BarEv extends TurnEv {
     rhyReset(s);
     this.setBar(m.kg);
     p.ath.g.position.set(this.start, 0, this.z); p.ath.face(Math.PI / 2); p.ath.setPose(POSES.ready);
-    this.rec = new Rec([p.ath], this.extras);
+    this.rec = Rec.reuse(this.rec, [p.ath], this.extras);
     if (p.brain) { p.brain.reset(1.2); p.brain.tk = this.mark + (this.rnd() - 0.5) * 1.3 * (1.25 - p.skill); }
     World.drawScreen(this.name, this.parts.map(q => [q.name, q.best ? q.best.toFixed(2) + ' m' : '-', q === p ? '#ffd34d' : '#fff']), p.name + ' - ' + m.kg.toFixed(2) + ' m');
   }
@@ -458,7 +458,7 @@ class BarEv extends TurnEv {
       ath.run(dt, Math.max(s.v, 0.5), clamp(1 - (s.x - this.start) / 15, 0, 1) * 0.3);
       if (this.pv) { const tp = ath.pose; tp.shL = 0.5; tp.elL = 1.3; tp.shR = 0.3; tp.elR = 1.5; tp.saL = 0.2; tp.saR = 0.2; ath.apply(); }
       const left = this.mark - s.x;
-      World.camTo(left > 6 ? V3(s.x - 5, 1.9, this.z - 2.2) : V3(s.x - 4, 2.3, this.z - 6.5), left > 6 ? V3(s.x + 7, 1.2, this.z) : V3(this.barX, this.pv ? 3 : 1.5, this.z), 4, 50);
+      World.camTo(left > 6 ? C3(s.x - 5, 1.9, this.z - 2.2) : C3(s.x - 4, 2.3, this.z - 6.5), left > 6 ? C3(s.x + 7, 1.2, this.z) : C3(this.barX, this.pv ? 3 : 1.5, this.z), 4, 50);
     } else if (s.ph === 'air' || s.ph === 'done') this.flight(s, dt);
     if (this.pv) this.carryPole(s);
     // HUD
@@ -482,7 +482,7 @@ class BarEv extends TurnEv {
     if (f.balk) {
       ath.blendTo(f.t > 0.6 ? POSES.sad : POSES.stand, dt, 4); ath.g.position.x = f.x0 + Math.min(f.t, 0.5) * f.v * 0.4;
       if (!f.end && f.t > 0.8) this.endJump(s);
-      World.camTo(V3(f.x0 - 3, 2.3, this.z - 8), V3(this.barX - 1, 1.5, this.z), 3, 48);
+      World.camTo(C3(f.x0 - 3, 2.3, this.z - 8), C3(this.barX - 1, 1.5, this.z), 3, 48);
       return;
     }
     const top = f.ok ? s.kg + 0.12 : Math.min(f.H, s.kg - 0.02) + 0.1;
@@ -502,7 +502,7 @@ class BarEv extends TurnEv {
         if (f.t > 2.2) { ath.pose.pitch = 0; ath.apply(); ath.g.position.set(this.barX + 2.0, 0.65, this.z); ath.g.rotation.y = -Math.PI / 2; }
         else this.placeByHip(ath, this.barX + 1.7, 0.85, -1.62, false);
       }
-      World.camTo(V3(this.barX - 4.2, Math.max(1.7, s.kg * 0.85), this.z - 5.2), V3(this.barX + 0.4, s.kg * 0.7, this.z), 3, 50);
+      World.camTo(C3(this.barX - 4.2, Math.max(1.7, s.kg * 0.85), this.z - 5.2), C3(this.barX + 0.4, s.kg * 0.7, this.z), 3, 50);
     } else {
       const T = 1.9, u = clamp(f.t / T, 0, 1);
       if (!f.plant) { ath.handPos(false, this.v1); f.plant = { hx: this.v1.x, hy: this.v1.y, th0: Math.atan2(this.v1.y, this.box - this.v1.x), L: Math.hypot(this.v1.y, this.box - this.v1.x) }; }
@@ -525,7 +525,7 @@ class BarEv extends TurnEv {
         if (f.t > 3.0) { ath.pose.pitch = 0; ath.apply(); ath.g.position.set(this.box + 3.2, 0.8, this.z); ath.g.rotation.y = -Math.PI / 2; }
         else this.placeByHip(ath, this.box + 2.6, 1.0, -4.5, true);
       }
-      World.camTo(V3(this.barX - 8, Math.max(2.4, s.kg * 0.65), this.z - 9.5), V3(this.barX + 0.5, s.kg * 0.6, this.z), 3, 50);
+      World.camTo(C3(this.barX - 8, Math.max(2.4, s.kg * 0.65), this.z - 9.5), C3(this.barX + 0.5, s.kg * 0.6, this.z), 3, 50);
     }
   }
   carryPole(s) {
@@ -552,8 +552,8 @@ class BarEv extends TurnEv {
   replayJump(s) {
     const R = this.rec; if (R.marks.rel == null) return;
     Replay.play(R, R.marks.rel - 0.5, R.marks.land + 0.2, 0.45, u => this.pv
-      ? { p: V3(this.barX + 5 - u * 2, 1.0 + u * 2, this.z - 7), l: V3(this.barX, s.kg * 0.7, this.z), fov: 50 }
-      : { p: V3(this.barX + 3.5 - u * 1.5, 0.7, this.z - 4.5), l: V3(this.barX, s.kg * 0.8, this.z), fov: 46 }, null);
+      ? { p: C3(this.barX + 5 - u * 2, 1.0 + u * 2, this.z - 7), l: C3(this.barX, s.kg * 0.7, this.z), fov: 50 }
+      : { p: C3(this.barX + 3.5 - u * 1.5, 0.7, this.z - 4.5), l: C3(this.barX, s.kg * 0.8, this.z), fov: 46 }, null);
   }
   packState() { const s = this.st; if (!s || !this.ctx.isOwner(s.p) || !(s.ph === 'run' || s.ph === 'ready')) return {}; return { [s.p.id]: [+s.x.toFixed(2), +s.v.toFixed(2), s.ph === 'run' ? 1 : 0, +(s.needle || 0).toFixed(2)] }; }
   applyState(id, a) { const s = this.st; if (!s || s.p.id !== id || this.ctx.isOwner(s.p) || !(s.ph === 'run' || s.ph === 'ready')) return; s.netX = a[0]; s.netV = a[1]; s.netT = performance.now() / 1000; if (a[2]) s.ph = 'run'; s.needle = a[3]; }
@@ -584,7 +584,7 @@ class ArcheryEv extends TurnEv {
     ctx.hud.title(this.name);
     World.drawScreen('ARCHERY', parts.map(p => [p.name, '']), '70 m · 3 arrows each · mind the wind');
     const A = this.A;
-    World.camTo(V3(A.x - 3, 2.0, A.z - 4), V3(A.tx, 1.3, A.z), 2, 40); World.camSnap();
+    World.camTo(C3(A.x - 3, 2.0, A.z - 4), C3(A.tx, 1.3, A.z), 2, 40); World.camSnap();
     this.playIntro({ x: (A.x + A.tx) / 2, z: A.z, a0: -1.3, sub: '3 arrows · highest total wins',
       sweep: { fov: 26, p0: V3(A.tx - 6, 1.4, A.z - 2.5), p1: V3(A.tx - 3, 1.3, A.z - 1.4), l0: V3(A.tx, 1.3, A.z), l1: V3(A.tx, 1.3, A.z) },
       wide: { fov: 40, p0: V3(A.x - 3, 2.4, A.z + 6), p1: V3(A.x - 2, 2.1, A.z + 5), l0: V3(A.x + 1, 1.0, A.z + 2), l1: V3(A.x + 1, 1.1, A.z + 2) } });
@@ -608,10 +608,10 @@ class ArcheryEv extends TurnEv {
     if (this.bow.parent) this.bow.parent.remove(this.bow);
     p.ath.aL.wr.add(this.bow); this.bow.position.set(0, -0.06, 0); this.bow.rotation.set(0, 0, 0);
     this.arrow.visible = false;
-    this.rec = new Rec([p.ath], this.extras);
+    this.rec = Rec.reuse(this.rec, [p.ath], this.extras);
     World.windFlags.forEach(f => f.userData.w = s.wind);
     if (p.brain) { p.brain.tol = 0.05 + 0.3 * (1.05 - p.skill); p.brain.wait = 1.0 + this.rnd() * 2; }
-    World.camTo(V3(A.x - 2.4, 1.8, A.z + 1.5), V3(A.tx, 1.3, A.z), 2, 30);
+    World.camTo(C3(A.x - 2.4, 1.8, A.z + 1.5), C3(A.tx, 1.3, A.z), 2, 30);
   }
   input(p, kind, down) {
     const s = this.st; if (!s || s.p !== p || !this.ctx.isOwner(p) || !down) return;
@@ -663,8 +663,8 @@ class ArcheryEv extends TurnEv {
       this.arrow.visible = true;
       this.arrow.position.set(f.p0.x + (hx - f.p0.x) * u, f.p0.y + (hy - f.p0.y) * u + Math.sin(Math.PI * u) * 0.5, f.p0.z + (hz - f.p0.z) * u + (miss ? u * u * 2 : 0));
       this.arrow.rotation.set(0, 0, Math.cos(Math.PI * u) * 0.03);
-      if (u < 0.35) World.camTo(V3(A.x - 2.4, 1.8, A.z + 1.5), V3(A.tx, 1.3, A.z), 6, 30);
-      else World.setCam(V3(A.tx - 3.6, 1.55, A.z - 1.3), V3(A.tx, 1.3, A.z), 30);
+      if (u < 0.35) World.camTo(C3(A.x - 2.4, 1.8, A.z + 1.5), C3(A.tx, 1.3, A.z), 6, 30);
+      else World.setCam(C3(A.tx - 3.6, 1.55, A.z - 1.3), C3(A.tx, 1.3, A.z), 30);
       if (u >= 1 && !f.hit) {
         f.hit = true; s.ph = 'done'; this.rec.mark('land');
         Audio2.thud();
@@ -675,8 +675,8 @@ class ArcheryEv extends TurnEv {
         if (this.ctx.isOwner(p)) setTimeout(() => { if (!this.dead) this.ctx.send({ t: 'att', pid: p.id, n: this.turnN, val: sc, ok: true }); }, 1300);
       }
     }
-    if (s.ph === 'done') World.camTo(V3(A.tx - 3.6, 1.55, A.z - 1.3), V3(A.tx, 1.3, A.z), 2, 30);
-    if (s.ph === 'ready' || s.ph === 'draw' || s.ph === 'aim') World.camTo(V3(A.x - 2.4, 1.8, A.z + 1.5), V3(A.tx, 1.3, A.z), 2, 30);
+    if (s.ph === 'done') World.camTo(C3(A.tx - 3.6, 1.55, A.z - 1.3), C3(A.tx, 1.3, A.z), 2, 30);
+    if (s.ph === 'ready' || s.ph === 'draw' || s.ph === 'aim') World.camTo(C3(A.x - 2.4, 1.8, A.z + 1.5), C3(A.tx, 1.3, A.z), 2, 30);
     // sight overlay
     this.drawSight(s);
     const c = this.card;
@@ -687,23 +687,29 @@ class ArcheryEv extends TurnEv {
   }
   drawSight(s) {
     const show = s.ph === 'aim' || s.ph === 'draw';
-    this.cv.classList.toggle('hidden', !show); if (!show) return;
-    const g = this.cv.getContext('2d'), W = 240, R = 100, cx = 120, cy = 120;
-    g.clearRect(0, 0, W, W);
-    const cols = ['#f4f4f0', '#f4f4f0', '#111', '#111', '#2b78d8', '#2b78d8', '#e23b3b', '#e23b3b', '#ffd23f', '#ffd23f'];
-    g.fillStyle = 'rgba(10,14,24,0.55)'; g.beginPath(); g.arc(cx, cy, 118, 0, Math.PI * 2); g.fill();
-    for (let i = 0; i < 10; i++) { g.beginPath(); g.arc(cx, cy, R * (1 - i / 10), 0, Math.PI * 2); g.fillStyle = cols[i]; g.fill(); g.strokeStyle = '#333'; g.lineWidth = 0.7; g.stroke(); }
+    this.cv.classList.toggle('hidden', !show); if (!show) { this._sk = null; return; }
+    const W = 240, R = 100, cx = 120, cy = 120, wt = 'WIND ' + this.windTxt(s.wind);
+    // the target face and wind line only change per arrow: drawn once into a cached canvas, then copied each frame
+    if (this._bgKey !== wt) {
+      this._bgKey = wt; const b = this._bg || (this._bg = document.createElement('canvas')); b.width = b.height = W; const g = b.getContext('2d');
+      const cols = ['#f4f4f0', '#f4f4f0', '#111', '#111', '#2b78d8', '#2b78d8', '#e23b3b', '#e23b3b', '#ffd23f', '#ffd23f'];
+      g.fillStyle = 'rgba(10,14,24,0.55)'; g.beginPath(); g.arc(cx, cy, 118, 0, Math.PI * 2); g.fill();
+      for (let i = 0; i < 10; i++) { g.beginPath(); g.arc(cx, cy, R * (1 - i / 10), 0, Math.PI * 2); g.fillStyle = cols[i]; g.fill(); g.strokeStyle = '#333'; g.lineWidth = 0.7; g.stroke(); }
+      g.fillStyle = '#fff'; g.font = 'bold 15px Arial'; g.textAlign = 'center'; g.fillText(wt, cx, 232);
+      this._sk = null;
+    }
+    const key = s.ph === 'aim' ? Math.round(s.ax * R * 2) + ',' + Math.round(s.ay * R * 2) : 'd'; if (key === this._sk) return; this._sk = key;
+    const g = this.cv.getContext('2d'); g.clearRect(0, 0, W, W); g.drawImage(this._bg, 0, 0);
     if (s.ph === 'aim') {
       const x = cx + s.ax * R, y = cy - s.ay * R;
       g.strokeStyle = '#00ff9c'; g.lineWidth = 2.5; g.beginPath(); g.arc(x, y, 9, 0, Math.PI * 2); g.stroke();
       g.beginPath(); g.moveTo(x - 16, y); g.lineTo(x - 5, y); g.moveTo(x + 5, y); g.lineTo(x + 16, y); g.moveTo(x, y - 16); g.lineTo(x, y - 5); g.moveTo(x, y + 5); g.lineTo(x, y + 16); g.stroke();
     }
-    g.fillStyle = '#fff'; g.font = 'bold 15px Arial'; g.textAlign = 'center'; g.fillText('WIND ' + this.windTxt(s.wind), cx, 232);
   }
   replay() { return false; }
   packState() { const s = this.st; if (!s || !this.ctx.isOwner(s.p) || s.ph === 'fly' || s.ph === 'done') return {}; return { [s.p.id]: [AR_PH.indexOf(s.ph), +s.ax.toFixed(3), +s.ay.toFixed(3)] }; }
   applyState(id, a) { const s = this.st; if (!s || s.p.id !== id || this.ctx.isOwner(s.p) || s.ph === 'fly' || s.ph === 'done') return; s.ph = AR_PH[a[0]] || s.ph; s.ax = a[1]; s.ay = a[2]; }
-  dispose() { super.dispose(); if (this.bow.parent) this.bow.parent.remove(this.bow); World.free(this.bow); this.cv.remove(); World.windFlags.forEach(f => f.userData.w = 0); }
+  dispose() { super.dispose(); evDrop(this.bow); this.cv.remove(); World.windFlags.forEach(f => f.userData.w = 0); }
 }
 
 /* ---------- registry + programmes ---------- */

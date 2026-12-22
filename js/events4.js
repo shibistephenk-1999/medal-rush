@@ -205,7 +205,7 @@ class BowlEv extends TurnEv {
     ctx.hud.title(this.name);
     World.drawScreen('BOWLING', parts.map(p => [p.name, '']), '5 frames · strikes and spares score bonus pins');
     const B = BW;
-    World.camTo(V3(B.FX - 7, 1.8, B.LZ + 0.6), V3(B.HEAD, 0.4, B.LZ), 2, 28); World.camSnap();
+    World.camTo(C3(B.FX - 7, 1.8, B.LZ + 0.6), C3(B.HEAD, 0.4, B.LZ), 2, 28); World.camSnap();
     this.playIntro({ x: (B.FX + B.HEAD) / 2, z: B.LZ, a0: 0.9, sub: '5 frames · highest score wins',
       sweep: { fov: 30, p0: V3(B.HEAD + 0.2, 0.5, B.LZ + 2.6), p1: V3(B.HEAD - 1.2, 0.35, B.LZ + 1.6), l0: V3(B.HEAD + 0.3, 0.2, B.LZ), l1: V3(B.HEAD + 0.3, 0.2, B.LZ) },
       wide: { fov: 42, p0: V3(B.FX - 8, 2.4, B.LZ + 3.5), p1: V3(B.FX - 7, 2.0, B.LZ + 3), l0: V3(B.FX - 5, 1.0, B.LZ - 1), l1: V3(B.FX - 5, 1.0, B.LZ - 1) } });
@@ -362,14 +362,14 @@ class BowlEv extends TurnEv {
       if (s.ph === 'aim') { s.tz = B.LZ - 0.5 + s.u; this.guide(s, 0); }
       else this.dots.visible = !s.p.cpu;
       ath.blendTo(s.ph === 'swing' ? (s.u > 0.5 ? POSES.bowlBack : POSES.bowlHold) : POSES.bowlHold, dt, 6);
-      World.camTo(V3(B.FX - 6.4, 1.55, B.LZ + 0.15), V3(B.HEAD - 2, 0.25, B.LZ), 3, 26);
+      World.camTo(C3(B.FX - 6.4, 1.55, B.LZ + 0.15), C3(B.HEAD - 2, 0.25, B.LZ), 3, 26);
     } else if (s.ph === 'run') {
       // four-step approach, swing back, slide and release at the foul line
       // spectators start the roll a moment later so the bowler's steering reaches them in time
       const u = Math.min(1, s.t / (owned ? 1.05 : 1.45));
       ath.g.position.x = B.FX - 3.6 + 3.15 * (1 - (1 - u) * (1 - u));
       if (u < 0.55) ath.run(dt, 3.2, 0); else ath.blendTo(u < 0.8 ? POSES.bowlBack : POSES.bowlRel, dt, 12);
-      World.camTo(V3(B.FX - 5.2, 1.4, B.LZ + 1.6), V3(B.FX, 0.6, B.LZ), 4, 40);
+      World.camTo(C3(B.FX - 5.2, 1.4, B.LZ + 1.6), C3(B.FX, 0.6, B.LZ), 4, 40);
       if (u >= 1) {
         s.jolt = !!(this.phys && this.pinIds); s.k = 0; s.pt = 0; s.quiet = 0; s.pdone = false;
         s.ph = 'roll'; s.t = 0; this.holdBall(false); s.sim = new BowlSim(s.jolt ? [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] : s.standing, s.inp.tz, s.inp.hook, s.inp.spd); s.acc = 0; s.crash = false;
@@ -407,15 +407,15 @@ class BowlEv extends TurnEv {
           m.inner.rotation.z = -tilt; m.inner.position.y = Math.sin(tilt) * 0.05;
         }
       });
-      if (b.x < B.HEAD - 3.2) World.camTo(V3(b.x - 3.2, 0.85, B.LZ + 0.25), V3(b.x + 7, 0.2, B.LZ), 5, 38);
-      else World.camTo(V3(B.HEAD - 1.9, 1.15, B.LZ + 0.62), V3(B.HEAD + 0.35, 0.15, B.LZ), 3.5, 40);
+      if (b.x < B.HEAD - 3.2) World.camTo(C3(b.x - 3.2, 0.85, B.LZ + 0.25), C3(b.x + 7, 0.2, B.LZ), 5, 38);
+      else World.camTo(C3(B.HEAD - 1.9, 1.15, B.LZ + 0.62), C3(B.HEAD + 0.35, 0.15, B.LZ), 3.5, 40);
       if (s.jolt ? s.pdone : sim.done) {
         if (owned && !s.resSent) { s.resSent = true; const mask = s.jolt ? s.standing.map((v, i) => v && this.pinUp(i) ? 1 : 0) : sim.standing(); this.ctx.send({ t: 'ex', k: 'bres', pid: p.id, b: s.rolls.length, mask: mask.join('') }); }
         if (s.res) this.showResult(s);
         else if (sim.t > 9.5 + s.t * 0) { }
       }
     } else if (s.ph === 'show') {
-      World.camTo(V3(B.HEAD - 2.3, 1.5, B.LZ + 0.55), V3(B.HEAD + 0.35, 0.15, B.LZ), 2, 40);
+      World.camTo(C3(B.HEAD - 2.3, 1.5, B.LZ + 0.55), C3(B.HEAD + 0.35, 0.15, B.LZ), 2, 40);
       ath.blendTo(s.mood > 0 ? POSES.cheer : s.mood < 0 ? POSES.sad : POSES.ready, dt, 3);
       if (s.t > 1.8 && !s.next) { s.next = true; this.afterBall(s); }
     }

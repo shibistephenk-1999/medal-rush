@@ -83,7 +83,7 @@ class TrapEv extends TurnEv {
     ctx.hud.title(this.name);
     World.drawScreen('TRAP', parts.map(p => [p.name, '']), '2 rounds x 5 clays · 2 shots per clay');
     const s = this.S;
-    World.camTo(V3(s.x - 4, 2.4, s.z + 5), V3(s.hx, 1, s.z), 2, 44); World.camSnap();
+    World.camTo(C3(s.x - 4, 2.4, s.z + 5), C3(s.hx, 1, s.z), 2, 44); World.camSnap();
     this.playIntro({ x: (s.x + s.hx) / 2, z: s.z, a0: -2.2, sub: '2 rounds of 5 clays · most hits wins',
       sweep: { fov: 34, p0: V3(s.hx + 4, 1.2, s.z - 4), p1: V3(s.hx + 2, 1.4, s.z - 3), l0: V3(s.hx, 0.6, s.z), l1: V3(s.x, 1.2, s.z) },
       wide: { fov: 40, p0: V3(s.x - 6, 2.4, s.z - 6), p1: V3(s.x - 5, 2.2, s.z - 5), l0: V3(s.x - 3, 1.0, s.z - 2), l1: V3(s.x - 3, 1.1, s.z - 2) } });
@@ -153,23 +153,23 @@ class TrapEv extends TurnEv {
       if (owned && p.brain && !s.firing && s.shots < 2) {
         // each shot is decided by skill: a "good" shot waits for the sight, a bad one is snatched off-target
         if (s.plan !== s.i * 2 + s.shots) { s.plan = s.i * 2 + s.shots; s.good = this.rnd() < 0.3 + 0.45 * p.skill; }
-        const d = Math.hypot(...this.sway(c, s.ct));
+        const sw = this.sway(c, s.ct), d = Math.hypot(sw[0], sw[1]);
         if (s.ct > 0.35 && (s.good ? d < 0.8 : d > 1.25) || s.ct > 1.7 + s.shots * 0.4) this.fire(s);
       }
       if (s.ct > 2.6 || this.clay.position.y < 0) { this.clay.visible = false; if (owned && !s.endSent) { s.endSent = s.i + 1; this.ctx.send({ t: 'ex', k: 'lost', pid: p.id, i: s.i }); } }
     }
     if (s.endSent && s.endSent !== s.i + 1) s.endSent = 0;
     // camera = the gun: look at the clay, offset by the sight's swing
-    const eye = V3(S.x - 0.9, 1.95, S.z - 0.35);
+    const eye = (this._eye || (this._eye = new THREE.Vector3())).set(S.x - 0.9, 1.95, S.z - 0.35);
     if (s.ph === 'fly' && this.clay.visible) {
       const [ox, oy] = this.sway(c, s.ct); this.v.copy(this.clay.position).sub(eye); const d = this.v.length(); this.v.normalize();
       this.v2.crossVectors(this.v, this.up).normalize();
-      const look = this.clay.position.clone().addScaledVector(this.v2, d * Math.tan(ox * DEG)).addScaledVector(this.up, d * Math.tan(oy * DEG));
+      const look = (this._look || (this._look = new THREE.Vector3())).copy(this.clay.position).addScaledVector(this.v2, d * Math.tan(ox * DEG)).addScaledVector(this.up, d * Math.tan(oy * DEG));
       World.setCam(eye, look, 26);
       ath.blendTo(POSES.gunAim, dt, 10);
       ath.g.rotation.y = Math.atan2(look.x - S.x, look.z - S.z);
-    } else if (s.ph !== 'done') { World.camTo(eye, V3(S.hx + 18, 6, S.z), 3, 40); ath.blendTo(POSES.gunAim, dt, 5); ath.g.rotation.y = Math.PI / 2; }
-    else { World.camTo(V3(S.x + 3, 1.8, S.z - 3), V3(S.x, 1.3, S.z), 2, 42); ath.blendTo(s.hits >= 3 ? POSES.cheer : POSES.sad, dt, 3); }
+    } else if (s.ph !== 'done') { World.camTo(eye, C3(S.hx + 18, 6, S.z), 3, 40); ath.blendTo(POSES.gunAim, dt, 5); ath.g.rotation.y = Math.PI / 2; }
+    else { World.camTo(C3(S.x + 3, 1.8, S.z - 3), C3(S.x, 1.3, S.z), 2, 42); ath.blendTo(s.hits >= 3 ? POSES.cheer : POSES.sad, dt, 3); }
     this.xh.classList.toggle('hidden', !(s.ph === 'fly' && this.clay.visible));
     const cd = this.card;
     if (cd) {
@@ -180,7 +180,7 @@ class TrapEv extends TurnEv {
   packState() { return {}; }
   applyState() { }
   replay() { return false; }
-  dispose() { super.dispose(); if (this.gun.parent) this.gun.parent.remove(this.gun); World.free(this.gun); this.xh.remove(); }
+  dispose() { super.dispose(); evDrop(this.gun); this.xh.remove(); }
 }
 /* a clay that fell without being hit is ended by its owner */
 TrapEv.prototype.msg2 = (function (orig) { return function (m) { if (m.t === 'ex' && m.k === 'lost') { const s = this.st; if (s && s.p.id === m.pid && s.ph === 'fly' && s.i === m.i) { if (s.shots < 2 || true) TV.pop('LOST', 'red small', 600); this.endClay(s); } return; } orig.call(this, m); }; })(TrapEv.prototype.msg2);
@@ -201,7 +201,7 @@ class VaultEv extends TurnEv {
     ctx.hud.title(this.name);
     World.drawScreen('VAULT', parts.map(p => [p.name, '']), '2 vaults each · best score counts');
     const B = this.B, z = this.z;
-    World.camTo(V3(B - 3, 2.2, z - 8), V3(B + 2, 1.2, z), 2, 45); World.camSnap();
+    World.camTo(C3(B - 3, 2.2, z - 8), C3(B + 2, 1.2, z), 2, 45); World.camSnap();
     this.playIntro({ x: B, z, a0: -0.8, sub: '2 vaults · difficulty + execution',
       sweep: { fov: 34, p0: V3(B + 6, 1.0, z - 3), p1: V3(B + 4, 1.4, z - 2.5), l0: V3(B + 1.3, 1.2, z), l1: V3(B, 1.0, z) },
       wide: { fov: 40, p0: V3(this.V.start - 4, 2.4, z - 5), p1: V3(this.V.start - 3, 2.2, z - 4), l0: V3(this.V.start + 1, 1.0, z + 3), l1: V3(this.V.start + 1, 1.1, z + 3) } });
@@ -222,7 +222,7 @@ class VaultEv extends TurnEv {
     const s = this.st = { p, ph: 'ready', x: this.V.start, v: 0, pitch: 0, hy: 1.0, hx: 0, tuck: false, at: 0, netX: this.V.start, netV: 0, netT: 0 };
     rhyReset(s);
     p.ath.g.position.set(this.V.start, 0, this.z); p.ath.face(Math.PI / 2); p.ath.setPose(POSES.ready);
-    this.rec = new Rec([p.ath], this.extras);
+    this.rec = Rec.reuse(this.rec, [p.ath], this.extras);
     if (p.brain) { p.brain.reset(1.2); p.brain.tk = this.B + (this.rnd() - 0.5) * 0.9 * (1.2 - p.skill); p.brain.n = this.rnd() < p.skill * 0.85 ? 2 : 1; p.brain.err = (this.rnd() - 0.5) * 1.4 * (1.15 - p.skill); }
   }
   input(p, kind, down, ts) {
@@ -303,9 +303,9 @@ class VaultEv extends TurnEv {
       }
     }
     // camera
-    if (s.ph === 'run' && B - s.x > 6) World.camTo(V3(s.x - 5, 1.8, this.z - 2.2), V3(s.x + 6, 1.1, this.z), 4, 48);
-    else if (s.ph !== 'ready') World.camTo(V3(B + 2, 2.4, this.z - 8.5), V3(B + 2.4, 1.6, this.z), 3, 46);
-    else World.camTo(V3(this.V.start - 3, 2.2, this.z - 5), V3(this.V.start + 5, 1.0, this.z), 2, 45);
+    if (s.ph === 'run' && B - s.x > 6) World.camTo(C3(s.x - 5, 1.8, this.z - 2.2), C3(s.x + 6, 1.1, this.z), 4, 48);
+    else if (s.ph !== 'ready') World.camTo(C3(B + 2, 2.4, this.z - 8.5), C3(B + 2.4, 1.6, this.z), 3, 46);
+    else World.camTo(C3(this.V.start - 3, 2.2, this.z - 5), C3(this.V.start + 5, 1.0, this.z), 2, 45);
     // HUD
     const c = this.card;
     if (c) {
@@ -322,7 +322,7 @@ class VaultEv extends TurnEv {
   airLeft(s) { if (s.ph === 'pre') return 0.6; const a = -4.9, b = s.vy, c = 0.6; const T = (-b - Math.sqrt(b * b - 4 * a * c)) / (2 * a); return Math.max(0, T - s.at); }
   replayVault(s) {
     const R = this.rec; if (R.marks.rel == null) return;
-    Replay.play(R, R.marks.rel - 0.5, R.marks.land + 0.4, 0.4, u => ({ p: V3(this.B + 6 - u * 2, 1.4, this.z - 5.5 + u), l: V3(this.B + 3, 1.6, this.z), fov: 46 }), null);
+    Replay.play(R, R.marks.rel - 0.5, R.marks.land + 0.4, 0.4, u => ({ p: C3(this.B + 6 - u * 2, 1.4, this.z - 5.5 + u), l: C3(this.B + 3, 1.6, this.z), fov: 46 }), null);
   }
   packState() { const s = this.st; if (!s || !this.ctx.isOwner(s.p) || s.ph === 'land') return {}; return { [s.p.id]: [VLT_PH.indexOf(s.ph), +s.x.toFixed(2), +s.v.toFixed(2), +s.pitch.toFixed(2), +s.hx.toFixed(2), +s.hy.toFixed(2), s.tuck ? 1 : 0, +(s.needle || 0).toFixed(2)] }; }
   applyState(id, a) {
@@ -355,7 +355,7 @@ class ClimbEv {
     this.camWide(); World.camSnap();
     const C = this.C, E = EVENTS.climb, cx = C.x0 + C.dx * (this.parts.length - 1) / 2;
     const shots = [
-      { d: 3.2, fov: [52, 46], cam: u => ({ p: V3(cx - 30 + u * 20, 22 - u * 6, C.z + 34), l: V3(cx, 7, C.z) }), on: () => { TV.title(E.icon, this.name, eventSub(), 3100); World.excite(0.45); Audio2.cheer(0.5); } },
+      { d: 3.2, fov: [52, 46], cam: u => ({ p: C3(cx - 30 + u * 20, 22 - u * 6, C.z + 34), l: C3(cx, 7, C.z) }), on: () => { TV.title(E.icon, this.name, eventSub(), 3100); World.excite(0.45); Audio2.cheer(0.5); } },
       { d: 2.6, fov: 36, p0: V3(cx + 6, 14, C.z + 6), p1: V3(cx - 6, 3, C.z + 6), l0: V3(cx + 2, 15, C.z), l1: V3(cx - 2, 2, C.z) },
       { d: 3.4, fov: 46, p0: V3(cx, 3, C.z + 16), p1: V3(cx, 2.6, C.z + 13), l0: V3(cx, 3.5, C.z), l1: V3(cx, 3.2, C.z),
         on: () => TV.table(E.icon, this.name, 'Start list', [{ h: 'LANE', cls: 'num' }], parts.map(p => ({ name: p.name, flag: pFlag(p), code: pCode(p), cells: [p.lane + 1], me: ctx.isLocalHuman(p), tags: pTags(p) })), { ms: 3300 }) }
@@ -364,7 +364,7 @@ class ClimbEv {
   }
   catchUp(m) { if (m.t === 'go' && this.phase === 'intro') { m.ei = evTag(); G.ev.msg(m); } }
   laneX(p) { return this.C.x0 + this.C.dx * p.lane; }
-  camWide() { const C = this.C, cx = C.x0 + C.dx * (this.parts.length - 1) / 2; World.camTo(V3(cx, 4.5, C.z + 21), V3(cx, 6, C.z), 2, 50); }
+  camWide() { const C = this.C, cx = C.x0 + C.dx * (this.parts.length - 1) / 2; World.camTo(C3(cx, 4.5, C.z + 21), C3(cx, 6, C.z), 2, 50); }
   part(id) { return this.parts.find(p => p.id === id); }
   hostGo() { if (this.dead || this.phase !== 'intro') return; this.ctx.send({ t: 'go', d: 0 }); }
   msg(m) {
@@ -436,7 +436,7 @@ class ClimbEv {
       }
     });
     const fy = nH ? sumY / nH : (lead ? lead.r.y : 0), C = this.C, cx = C.x0 + C.dx * (this.parts.length - 1) / 2;
-    World.camTo(V3(cx, 3 + fy * 0.75, C.z + 19), V3(cx, 2.5 + fy * 0.85, C.z), 3, 52);
+    World.camTo(C3(cx, 3 + fy * 0.75, C.z + 19), C3(cx, 2.5 + fy * 0.85, C.z), 3, 52);
     if ((this.t * 10 | 0) !== this._sideT) { this._sideT = this.t * 10 | 0; const sorted = this.parts.slice().sort((a, b) => ((a.r.fin ?? 1e9) - (b.r.fin ?? 1e9)) || (b.r.y - a.r.y)); ctx.hud.side(sorted.map(p => ({ color: p.color, name: p.name, val: p.r.fin != null ? p.r.fin.toFixed(2) : p.r.y.toFixed(1) + ' m' }))); }
     if (ctx.isHost() && this.raceT > 25 && !this.ended) this.checkEnd(true);
   }

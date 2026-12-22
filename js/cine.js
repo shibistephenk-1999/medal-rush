@@ -112,12 +112,17 @@ class Rec {
     this.K = POSE_KEYS.length; this.SA = 5 + this.K; this.SE = 7; this.S = aths.length * this.SA + 8 * this.SE;
     this.cap = 7 * 60 + 8; this.data = new Float32Array(this.cap * this.S); this.times = new Float64Array(this.cap); this.n = 0; this.head = 0;
   }
+  /* a new attempt with the same number of athletes reuses the buffers (no 100s of KB of garbage per turn) */
+  static reuse(old, aths, extras) {
+    if (!old || old.aths.length !== aths.length) return new Rec(aths, extras);
+    old.aths = aths; old.extras = extras || []; old.t = 0; old.marks = {}; old.n = 0; old.head = 0; return old;
+  }
   tick(dt) {
-    this.t += dt; const S = this.S, o0 = this.head * S, D = this.data;
+    this.t += dt; const S = this.S, o0 = this.head * S, D = this.data, A = this.aths, X = this.extras, K = this.K;
     this.times[this.head] = this.t;
-    this.aths.forEach((a, i) => { let o = o0 + i * this.SA; const P = a.g.position; D[o++] = P.x; D[o++] = P.y; D[o++] = P.z; D[o++] = a.g.rotation.y; D[o++] = a.g.visible ? 1 : 0; for (let k = 0; k < this.K; k++) D[o++] = a.pose[POSE_KEYS[k]]; });
-    const eb = o0 + this.aths.length * this.SA;
-    this.extras.forEach((e, i) => { if (i >= 8) return; let o = eb + i * this.SE; D[o++] = e.position.x; D[o++] = e.position.y; D[o++] = e.position.z; D[o++] = e.rotation.x; D[o++] = e.rotation.y; D[o++] = e.rotation.z; D[o++] = e.visible ? 1 : 0; });
+    for (let i = 0; i < A.length; i++) { const a = A[i], P = a.g.position, ps = a.pose; let o = o0 + i * this.SA; D[o++] = P.x; D[o++] = P.y; D[o++] = P.z; D[o++] = a.g.rotation.y; D[o++] = a.g.visible ? 1 : 0; for (let k = 0; k < K; k++) D[o++] = ps[POSE_KEYS[k]]; }
+    const eb = o0 + A.length * this.SA;
+    for (let i = 0; i < X.length && i < 8; i++) { const e = X[i]; let o = eb + i * this.SE; D[o++] = e.position.x; D[o++] = e.position.y; D[o++] = e.position.z; D[o++] = e.rotation.x; D[o++] = e.rotation.y; D[o++] = e.rotation.z; D[o++] = e.visible ? 1 : 0; }
     this.head = (this.head + 1) % this.cap; this.n = Math.min(this.cap, this.n + 1);
   }
   idx(j) { return (this.head - this.n + j + this.cap) % this.cap; }   // j-th oldest frame
@@ -141,14 +146,14 @@ const Replay = {
     const R = this.rec, D = R.data, S = R.S; while (this.idx < R.length - 2 && R.time(this.idx + 1) < this.rt) this.idx++;
     const j0 = this.idx, j1 = Math.min(R.length - 1, j0 + 1), t0 = R.time(j0), t1 = R.time(j1);
     const k = clamp((this.rt - t0) / Math.max(1e-4, t1 - t0), 0, 1), b0 = R.idx(j0) * S, b1 = R.idx(j1) * S;
-    const L = (o) => D[b0 + o] + (D[b1 + o] - D[b0 + o]) * k;
-    R.aths.forEach((a, i) => {
-      const o = i * R.SA;
+    const L = (o) => D[b0 + o] + (D[b1 + o] - D[b0 + o]) * k, ps = this._pose;
+    for (let i = 0; i < R.aths.length; i++) {
+      const a = R.aths[i], o = i * R.SA;
       a.g.position.set(L(o), L(o + 1), L(o + 2)); a.g.rotation.y = D[b0 + o + 3]; a.g.visible = D[b0 + o + 4] > 0.5;
-      for (let q = 0; q < R.K; q++) this._pose[POSE_KEYS[q]] = L(o + 5 + q); a.setPose(this._pose);
-    });
+      for (let q = 0; q < R.K; q++) ps[POSE_KEYS[q]] = L(o + 5 + q); a.setPose(ps);
+    }
     const eb = R.aths.length * R.SA;
-    R.extras.forEach((e, i) => { if (i >= 8) return; const o = eb + i * R.SE; e.position.set(L(o), L(o + 1), L(o + 2)); e.rotation.set(D[b0 + o + 3], D[b0 + o + 4], D[b0 + o + 5]); e.visible = D[b0 + o + 6] > 0.5; });
+    for (let i = 0; i < R.extras.length && i < 8; i++) { const e = R.extras[i], o = eb + i * R.SE; e.position.set(L(o), L(o + 1), L(o + 2)); e.rotation.set(D[b0 + o + 3], D[b0 + o + 4], D[b0 + o + 5]); e.visible = D[b0 + o + 6] > 0.5; }
     const u = (this.rt - this.t0) / (this.t1 - this.t0), c = this.cam(clamp(u, 0, 1), this.rec);
     World.setCam(c.p, c.l, c.fov);
   },

@@ -22,6 +22,7 @@ const AthModels = (() => {
   let ready = false, failed = false;
   const V = () => new THREE.Vector3(), Q = () => new THREE.Quaternion();
   const _v = V(), _v2 = V(), _q = Q(), _q2 = Q(), _m = new THREE.Matrix4(), _s = V();
+  const _fr = new THREE.Frustum(), _pm = new THREE.Matrix4(), _cs = new THREE.Sphere(); let frameN = 0, slotN = 0;
 
   /* ---------- template preparation (once per body type) ---------- */
   function prep(gltf, fem, rb) {
@@ -40,6 +41,12 @@ const AthModels = (() => {
     // model left = the game's +x side when facing +z
     const L = (J.upperarm_l.x * front > 0) ? 'l' : 'r', R = L === 'l' ? 'r' : 'l';
     body.geometry.computeBoundingBox(); const H = body.geometry.boundingBox.max.y;
+    // bounds for frustum culling: a sphere round the feet that holds the body in any pose or tilt (arms up, pitched over)
+    const bs = new THREE.Sphere(V(), H * 1.35); Object.values(meshes).forEach(m => m.geometry.boundingSphere = bs.clone());
+    // meshes bound to the same bones as the body can share its skeleton (one bone update and upload per athlete, not per mesh)
+    const near = (a, b) => a.elements.every((x, i) => Math.abs(x - b.elements[i]) < 1e-5), bs0 = body.skeleton;
+    const share = new Set(Object.keys(meshes).filter(k => { const s = meshes[k].skeleton; return meshes[k] !== body && s.bones.length === bs0.bones.length &&
+      s.bones.every((b, i) => b === bs0.bones[i]) && s.boneInverses.every((m, i) => near(m, bs0.boneInverses[i])) && near(meshes[k].bindMatrix, body.bindMatrix); }));
     paintMasks(body.geometry, J, L, R, front, H, fem);
     // second UV map from the build: on the body, 1 where a garment covers it; on the kit, distance to its edge
     const uv2to = (geo, name, k) => { const a = geo.attributes.uv2; if (!a) return; const n = a.count, d = new Float32Array(n * k);
@@ -84,7 +91,7 @@ const AthModels = (() => {
     const hip = { x: hx + 0.004, y: hy, z: hn ? hz / hn : J.pelvis.z * front };
     const avg = {}; Object.entries(meshes).forEach(([k, m]) => { if (m !== body && m.material.map) avg[k] = avgColor(m.material.map, false); });
     const boneIx = {}; body.skeleton.bones.forEach((b, i) => boneIx[b.name] = i);
-    return { scene, meshes, body, J, L, R, front, H, kitLines, band, fem, hip, rb: !!rb, bibW: 0, bib: { y: bibY, f: fz, b: bz }, skinAvg: avgColor(body.material.map, true), avg, boneIx, hairFit: {} };
+    return { scene, meshes, body, J, L, R, front, H, kitLines, band, fem, hip, rb: !!rb, bibW: 0, bib: { y: bibY, f: fz, b: bz }, skinAvg: avgColor(body.material.map, true), avg, boneIx, hairFit: {}, bs, share };
   }
   /* hair styles come in one file per sex, made on one reference body. Each style is fitted to a body once: moved and
      scaled from the reference head to this body's head, then bound to this body's skeleton in dress(). */
@@ -101,10 +108,13 @@ const AthModels = (() => {
     const src = hr.meshes[name], geo = src.geometry.clone(), P = geo.attributes.position;
     const s = t.J.Head.distanceTo(t.J.neck_01) / hr.J.Head.distanceTo(hr.J.neck_01), a = hr.J.Head, b = t.J.Head;
     for (let i = 0; i < P.count; i++) P.setXYZ(i, (P.getX(i) - a.x) * s + b.x, (P.getY(i) - a.y) * s + b.y, (P.getZ(i) - a.z) * s + b.z);
-    P.needsUpdate = true; geo.computeBoundingSphere();
+    P.needsUpdate = true; geo.boundingSphere = t.bs.clone();
+    // bone indices: the style's own bone list -> this body's skeleton, so the hair can share it
+    const nm = src.skeleton.bones.map(x => t.boneIx[x.name]), SI = geo.attributes.skinIndex;
+    const sh = nm.every(i => i != null); if (sh) { for (let i = 0; i < SI.array.length; i++) SI.array[i] = nm[SI.array[i]]; SI.needsUpdate = true; }
     jiggleWeights(geo, t.J, t.front, name);
     World.share(geo, src.material, src.material.map, src.material.normalMap);
-    return (t.hairFit[name] = { geo, names: src.skeleton.bones.map(x => x.name), map: src.material.map, nmap: src.material.normalMap, avg: hr.avg[name] });
+    return (t.hairFit[name] = { geo, names: src.skeleton.bones.map(x => x.name), map: src.material.map, nmap: src.material.normalMap, avg: hr.avg[name], sh });
   }
   /* average colour (linear) of a texture, ignoring the grey underwear when it is skin */
   function avgColor(tex, skinOnly) {
@@ -287,7 +297,7 @@ const AthModels = (() => {
     const o = ath.o, sx = o.bt ? 'f' : 'm', build = o.build != null ? o.build : (o.number || 0) % 3;
     const t = (!o.suit && T['r' + sx]) || T[sx + build] || T[sx + '0'], hr = t && t.rb ? null : HR[sx]; if (!t || ath.model) return;
     const root = THREE.SkeletonUtils.clone(t.scene);
-    const meshes = {}; root.traverse(m => { if (m.isSkinnedMesh) { meshes[m.name] = m; m.frustumCulled = false; m.castShadow = true; } });
+    const meshes = {}; root.traverse(m => { if (m.isSkinnedMesh) meshes[m.name] = m; });
     const body = meshes[t.body.name], bones = {}; body.skeleton.bones.forEach(b => bones[b.name] = b);
     // materials: painted kit on the body, tinted hair, eyes as they are
     const col = h => lin(h);
@@ -306,11 +316,11 @@ const AthModels = (() => {
       const inv = c => new THREE.Color(1 / Math.max(0.02, c.r), 1 / Math.max(0.02, c.g), 1 / Math.max(0.02, c.b));
       U.uTint.value = target.clone().multiply(inv(X.skin)); U.uTintH = { value: target.clone().multiply(inv(X.skinH[hi])) };
       meshes.Body.material = rbMat(X, 'body', U, sx);
-      if (meshes.Head0) { meshes.Head0.visible = hi < 2; meshes.Head0.material = rbMat(X, hi < 2 ? hi : 0, U, sx); }
-      if (meshes.Head2) { meshes.Head2.visible = hi === 2; meshes.Head2.material = rbMat(X, 2, U, sx); }
+      if (meshes.Head0) { meshes.Head0.visible = hi < 2; if (hi < 2) meshes.Head0.material = rbMat(X, hi, U, sx); }
+      if (meshes.Head2) { meshes.Head2.visible = hi === 2; if (hi === 2) meshes.Head2.material = rbMat(X, 2, U, sx); }
       if (meshes.Hair2) {
         meshes.Hair2.visible = hi === 2;
-        const hm = pbr({ map: X.hair, roughness: 0.85, alphaTest: 0.4, side: THREE.DoubleSide }); hm.skinning = true; meshes.Hair2.material = hm;
+        if (hi === 2) { const hm = pbr({ map: X.hair, roughness: 0.85, alphaTest: 0.4, side: THREE.DoubleSide }); hm.skinning = true; meshes.Hair2.material = hm; }
       }
     }
     const bm = t.rb ? null : bodyMat(t.body.material.map, U);
@@ -325,11 +335,15 @@ const AthModels = (() => {
         m.material = bodyMat(t.meshes[k].material.map, Object.assign({}, UH, { uTint: { value: U.uShoe.value.clone().multiply(new THREE.Color(1 / Math.max(0.05, a.r), 1 / Math.max(0.05, a.g), 1 / Math.max(0.05, a.b))).multiplyScalar(0.9) } }), false); }
       else m.visible = false;
     });
+    // unused parts (the other heads, kit under a suit) leave this athlete altogether: never drawn, skinned or updated
+    Object.keys(meshes).forEach(k => { const m = meshes[k]; if (!m.visible) { m.parent.remove(m); delete meshes[k]; } });
+    // one skeleton per athlete; only the body, heads and hair cast shadows (eyes, brows, shoes, kit vanish in them)
+    Object.entries(meshes).forEach(([k, m]) => { if (m !== body && t.share.has(k)) m.skeleton = body.skeleton; m.castShadow = m === body || /^Head/.test(k); });
     // hair: the chosen style, fitted to this body and bound to its skeleton
     if (hr && hr.names.length) {
       const f = fitHair(t, hr, hr.names[(o.hairStyle || 0) % hr.names.length]);
-      const inv = t.body.skeleton.boneInverses, sk = new THREE.Skeleton(f.names.map(n => bones[n]), f.names.map(n => inv[t.boneIx[n]].clone()));
-      const hm = new THREE.SkinnedMesh(f.geo, hairMat(f.map, f.avg, f.nmap)); hm.name = 'Hair'; hm.frustumCulled = false; hm.castShadow = true;
+      const inv = t.body.skeleton.boneInverses, sk = f.sh ? body.skeleton : new THREE.Skeleton(f.names.map(n => bones[n]), f.names.map(n => inv[t.boneIx[n]].clone()));
+      const hm = new THREE.SkinnedMesh(f.geo, hairMat(f.map, f.avg, f.nmap)); hm.name = 'Hair'; hm.castShadow = true;
       body.parent.add(hm); hm.bind(sk, body.bindMatrix); meshes.Hair = hm;
     }
     // size: each body keeps its real height (metres), within limits; then the skeleton takes the model's proportions
@@ -352,7 +366,8 @@ const AthModels = (() => {
       l.an.position.set(0, -J['foot_' + sd].distanceTo(J['calf_' + sd]) * k, 0);
     });
     // hide the old shapes, move the bibs onto the new chest
-    ath.rigMeshes.forEach(m => { m.visible = false; });
+    // (taken out of the scene graph, so the ~40 hidden shapes don't cost matrix updates every frame; kept for disposal)
+    ath.rigOff = new THREE.Group(); ath.rigMeshes.forEach(m => { m.visible = false; ath.rigOff.add(m); });
     // no tops to pin a bib on: the numbers go on the hips, one on each side, as in sprint races
     if (ath.bibs && !o.suit) ath.bibs.forEach((b, i) => {
       const sg = i ? -1 : 1; ath.pelvis.add(b); b.visible = true;
@@ -407,6 +422,10 @@ const AthModels = (() => {
     ath.setPose(keep);
     ath.model.fax = t.rb ? new THREE.Vector3(0, 0, 1) : new THREE.Vector3(1, 0, 0);   // finger joints bend round local X (MakeHuman) or Z (3ds Max biped)
     ath.model.fing = finger(bones, L, R, ath.model.fax); ath.model.gk = 0;
+    // bones nothing ever moves (face, toes, twist helpers): local matrix once, no recompose each frame
+    const moved = new Set(need); ath.model.fing.forEach(f => moved.add(f.b));
+    body.skeleton.bones.forEach(b => { if (!moved.has(b)) { b.updateMatrix(); b.matrixAutoUpdate = false; } });
+    Object.assign(ath.model, { list: Object.values(meshes), cull: true, acc: 0, slot: slotN++, far: false, rs: false });
     sync(ath, 0);
   }
   /* relaxed half-fist instead of the flat T-pose hand */
@@ -425,7 +444,7 @@ const AthModels = (() => {
     const on = ath.grip && performance.now() - ath.grip < 400 ? 1 : 0;
     const gk = dt > 0 ? M.gk + (on - M.gk) * Math.min(1, dt * 12) : on;
     if (Math.abs(gk - M.gk) < 1e-3 && dt > 0) return; M.gk = gk;
-    M.fing.forEach(f => f.b.quaternion.copy(f.rest).multiply(_cq.setFromAxisAngle(M.fax, -f.curl * gk)));
+    for (let i = 0; i < M.fing.length; i++) { const f = M.fing[i]; f.b.quaternion.copy(f.rest).multiply(_cq.setFromAxisAngle(M.fax, -f.curl * gk)); }
   }
   /* the game skeleton's joint rotations in body space, from its local rotations only (no matrix updates) */
   function rigCache() { const o = {}; ['P', 'S', 'Ch', 'Hd', 's1', 's2', 'nk', 'Ls', 'Le', 'Lw', 'Rs', 'Re', 'Rw', 'Lh', 'Lk', 'La', 'Rh', 'Rk', 'Ra'].forEach(k => o[k] = Q()); return o; }
@@ -445,12 +464,12 @@ const AthModels = (() => {
     rigQuats(ath, M.RQ);
     follow(ath, M, dt);
     const lagOn = M.spr.la !== 0;
-    if (M.clav) M.clav.forEach(c => {
+    for (let j = 0; j < M.clav.length; j++) { const c = M.clav[j];
       _sv.set(0, -1, 0).applyQuaternion(_sq.copy(M.RQ.Ch).invert().multiply(M.RQ[c.key]));
       const elev = Math.acos(Math.max(-1, Math.min(1, -_sv.y)));             // 0 arm hanging, PI straight up
       const tgt = Math.pow(Math.max(0, Math.min(1, (elev - 1.1) / (Math.PI - 1.1))), 1.2) * 0.7;   // the shoulder blade takes about a third of an overhead raise
       c.a = dt > 0 ? c.a + (tgt - c.a) * Math.min(1, dt * 14) : tgt;
-    });
+    }
     for (let i = 0; i < M.ord.length; i++) {
       const e = M.ord[i], pw = e.pi < 0 ? M.Aq : M.ord[e.pi].W;
       if (e.key) {
@@ -465,7 +484,10 @@ const AthModels = (() => {
     }
     grip(ath, M, dt);
     M.pelvisBone.position.copy(ath.pelvis.position).applyMatrix4(M.Kinv);   // pelvis follows the game pelvis exactly
-    if (dt > 0) springs(ath, M, dt);
+    // frustum culling uses a sphere round the feet: off while the pelvis is far from them (a ragdoll moves the pelvis, not the root)
+    const pp = ath.pelvis.position, cull = pp.x * pp.x + pp.z * pp.z + (pp.y - ath.hipH) * (pp.y - ath.hipH) < 0.64;
+    if (cull !== M.cull) { M.cull = cull; for (let j = 0; j < M.list.length; j++) M.list[j].frustumCulled = cull; }
+    if (dt > 0) { if (M.far) M.rs = true; else springs(ath, M, dt); }   // far away the jiggle can't be seen: restart it when close again
   }
   /* follow-through: forearms and hands trail the upper arm on a slightly bouncy spring, so swings whip and settle like
      real limbs. A hand that holds something (a child on the wrist, or a prop placed at handPos lately) stays rigid. */
@@ -512,7 +534,7 @@ const AthModels = (() => {
       if (T.x.length() > max) { T.x.setLength(max); T.xv.multiplyScalar(0.5); }
     }
   }
-  function tissueReset(T, p) { T.p = p.clone(); T.v.set(0, 0, 0); T.a.set(0, 0, 0); T.x.set(0, 0, 0); T.xv.set(0, 0, 0); }
+  function tissueReset(T, p) { if (T.p) T.p.copy(p); else T.p = p.clone(); T.v.set(0, 0, 0); T.a.set(0, 0, 0); T.x.set(0, 0, 0); T.xv.set(0, 0, 0); }
   const _bp = V(), _wp = V(), _wq = Q();
   // a point given in the space of a rig joint (body-space rotation q, body-space origin o) -> world
   function toWorld(ath, o, q, lx, ly, lz, out) {
@@ -532,7 +554,7 @@ const AthModels = (() => {
     toWorld(ath, _oP, RQ.P, 0, -0.04, -0.11, _pS);
     toWorld(ath, _oC, RQ.Ch, 0, -0.06, 0.12, _pC);
     toWorld(ath, _oC, RQ.Ch, ath.headG.position.x, ath.headG.position.y + 0.1, ath.headG.position.z, _pH);
-    if (S.seat.p && _pS.distanceToSquared(S.seat.p) > (25 * dt) * (25 * dt)) { tissueReset(S.seat, _pS); tissueReset(S.chest, _pC); tissueReset(S.hair, _pH); }   // teleported
+    if (M.rs || (S.seat.p && _pS.distanceToSquared(S.seat.p) > (25 * dt) * (25 * dt))) { M.rs = false; tissueReset(S.seat, _pS); tissueReset(S.chest, _pC); tissueReset(S.hair, _pH); }   // teleported
     const fem = M.fem;
     tissueStep(S.seat, _pS, dt, 850, fem ? 13 : 19, fem ? 0.7 : 0.5, fem ? 0.03 : 0.016);
     tissueStep(S.chest, _pC, dt, fem ? 600 : 1100, fem ? 10 : 20, fem ? 0.8 : 0.55, fem ? 0.042 : 0.012);
@@ -608,7 +630,20 @@ const AthModels = (() => {
     add(ath) { live.add(ath); if (ready) dress(ath); },
     remove(ath) { live.delete(ath); },
     /* call once per frame before rendering */
-    syncAll(dt) { live.forEach(a => { if (a.model && a.g.visible && a.g.parent) sync(a, dt); }); },
+    /* off-screen athletes are posed at a quarter of the frame rate (their shadows and props barely show it) */
+    syncAll(dt) {
+      const cam = World.camera; cam.updateMatrixWorld(); _pm.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse); _fr.setFromProjectionMatrix(_pm); frameN++;
+      for (const a of live) {
+        const M = a.model; if (!M || !a.g.visible || !a.g.parent) continue;
+        M.acc += dt;
+        if (M.cull && dt > 0) {
+          a.g.updateWorldMatrix(true, false); _cs.center.set(0, 1, 0).applyMatrix4(a.g.matrixWorld); _cs.radius = 3 * a.body.scale.x;
+          M.far = _cs.center.distanceToSquared(cam.position) > 45 * 45;
+          if (!_fr.intersectsSphere(_cs) && ((frameN + M.slot) & 3)) continue;
+        } else M.far = false;
+        sync(a, Math.min(M.acc, 0.25)); M.acc = 0;
+      }
+    },
     sync,
     files: Object.assign(Object.fromEntries(['m0', 'f0', 'hair_m', 'hair_f'].map(k => [k, 'assets/models/' + (k.startsWith('hair') ? k : 'ath_' + k) + '.glb?v=8'])),
       { rm: 'assets/models/rb/rb_m.glb?v=2', rf: 'assets/models/rb/rb_f.glb?v=2' })

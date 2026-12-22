@@ -97,8 +97,8 @@ class BoxEv {
     this.camFight(true); World.camSnap();
     const E = EVENTS.boxing, cx = BX.x, cz = BX.z, Y = BX.Y;
     const shots = [
-      { d: 3.2, fov: [50, 44], cam: u => { const a = 0.9 + u * 0.9; return { p: V3(cx + Math.sin(a) * 17, 9.5 - u * 3, cz + Math.cos(a) * 17), l: V3(cx, Y + 0.6, cz) }; }, on: () => { TV.title(E.icon, this.name, eventSub(), 3100); World.excite(0.6); Audio2.cheer(0.7); } },
-      { d: 2.8, fov: 36, cam: u => { const a = -0.5 + u * 2.2; return { p: V3(cx + Math.sin(a) * 5.8, Y + 1.9, cz + Math.cos(a) * 5.8), l: V3(cx, Y + 1.1, cz) }; } },
+      { d: 3.2, fov: [50, 44], cam: u => { const a = 0.9 + u * 0.9; return { p: C3(cx + Math.sin(a) * 17, 9.5 - u * 3, cz + Math.cos(a) * 17), l: C3(cx, Y + 0.6, cz) }; }, on: () => { TV.title(E.icon, this.name, eventSub(), 3100); World.excite(0.6); Audio2.cheer(0.7); } },
+      { d: 2.8, fov: 36, cam: u => { const a = -0.5 + u * 2.2; return { p: C3(cx + Math.sin(a) * 5.8, Y + 1.9, cz + Math.cos(a) * 5.8), l: C3(cx, Y + 1.1, cz) }; } },
       { d: 3.4, fov: 46, p0: V3(cx + 2, Y + 5, cz + 10), p1: V3(cx + 1.2, Y + 4, cz + 8.6), l0: V3(cx, Y + 0.8, cz), l1: V3(cx, Y + 0.8, cz),
         on: () => TV.table(E.icon, this.name, 'Last fighter standing wins', [{ h: 'CORNER', cls: 'num' }], parts.map((p, i) => ({ name: p.name, flag: pFlag(p), code: pCode(p), cells: [i + 1], me: ctx.isLocalHuman(p), tags: pTags(p) })), { ms: 3300 }) }
     ];
@@ -353,7 +353,7 @@ class BoxEv {
     if (this.phase === 'end') this.camWinner(); else this.camFight();
   }
   addStars(p) {
-    const g = new THREE.Group(), m = new THREE.MeshStandardMaterial({ color: 0xffd34d, emissive: 0x886600, roughness: 0.4 }), geo = new THREE.OctahedronGeometry(0.05);
+    const g = new THREE.Group(), S = MARK.stars || (MARK.stars = [keep(new THREE.MeshStandardMaterial({ color: 0xffd34d, emissive: 0x886600, roughness: 0.4 })), keep(new THREE.OctahedronGeometry(0.05))]), m = S[0], geo = S[1];
     for (let i = 0; i < 5; i++) { const s = new THREE.Mesh(geo, m); const a = i / 5 * Math.PI * 2; s.position.set(Math.cos(a) * 0.26, 0, Math.sin(a) * 0.26); g.add(s); }
     World.scene.add(g); this.objs.push(g); p.f.stars = g;
   }
@@ -395,8 +395,9 @@ class BoxEv {
     this.parts.forEach(p => {
       const f = p.f, el = p.bxEl; if (!el) return;
       if (!f.alive && f.st !== 'win') { if (el.style.display !== 'none') el.style.display = 'none'; return; }
-      const v = this._v.set(f.x, BX.Y + f.y + 2.0, f.z).project(cam); if (v.z > 1) { el.style.display = 'none'; return; }
-      el.style.display = ''; el.style.transform = `translate(${((v.x + 1) / 2 * W).toFixed(0)}px,${((1 - v.y) / 2 * H).toFixed(0)}px)`;
+      const v = this._v.set(f.x, BX.Y + f.y + 2.0, f.z).project(cam); if (v.z > 1) { if (el.style.display !== 'none') el.style.display = 'none'; return; }
+      if (el.style.display) el.style.display = '';
+      const x = Math.round((v.x + 1) / 2 * W), y = Math.round((1 - v.y) / 2 * H); if (x !== el._x || y !== el._y) { el._x = x; el._y = y; el.style.transform = `translate(${x}px,${y}px)`; }
       const w = Math.max(0, Math.round(f.hp)); if (el._w !== w) { el._w = w; el.firstChild.style.width = w + '%'; el.classList.toggle('low', w < 30); }
     });
     this.cards.forEach((c, id) => {
@@ -418,12 +419,12 @@ class BoxEv {
     let cx = 0, cz = 0; L.forEach(p => { cx += p.f.x; cz += p.f.z; }); cx = BX.x + (cx / L.length - BX.x) * 0.6; cz = BX.z + (cz / L.length - BX.z) * 0.6;
     let sp = 0; L.forEach(p => { sp = Math.max(sp, Math.hypot(p.f.x - cx, p.f.z - cz)); });
     const dist = 4.6 + sp * 1.45;
-    World.camTo(V3(cx + dist * 0.3, BX.Y + 2.4 + dist * 0.45, cz + dist), V3(cx, BX.Y + 0.75, cz), snap ? 10 : 2.4, 48);
+    World.camTo(C3(cx + dist * 0.3, BX.Y + 2.4 + dist * 0.45, cz + dist), C3(cx, BX.Y + 0.75, cz), snap ? 10 : 2.4, 48);
   }
   camWinner() {
     const w = this.parts.find(p => p.f.st === 'win'); if (!w) { this.camFight(); return; }
     const a = 0.4 + this.endT * 0.35, f = w.f;
-    World.camTo(V3(f.x + Math.sin(a) * 3.2, BX.Y + 1.7, f.z + Math.cos(a) * 3.2), V3(f.x, BX.Y + 1.3, f.z), 2, 40);
+    World.camTo(C3(f.x + Math.sin(a) * 3.2, BX.Y + 1.7, f.z + Math.cos(a) * 3.2), C3(f.x, BX.Y + 1.3, f.z), 2, 40);
   }
   /* ---------- network: the host's snapshot of every fighter ---------- */
   packState() {
@@ -446,8 +447,8 @@ class BoxEv {
     this.dead = true; G.timeScale = 1;
     if (this.phys) { try { this.phys.dispose(); } catch (e) { console.warn(e); } this.phys = null; }
     this.cards.forEach(c => c.remove()); if (this.barsEl) this.barsEl.remove();
-    this.gloves.forEach(gl => { if (gl.parent) gl.parent.remove(gl); }); this.parts.forEach(p => { if (p.f && p.f.gmat) p.f.gmat.dispose(); p.ath.g.rotation.set(0, 0, 0); p.ath.g.position.y = 0; p.ath.setPose(POSES.stand); });
-    this.objs.forEach(o => { World.scene.remove(o); World.free(o); });
+    this.gloves.forEach(gl => { if (gl.parent) gl.parent.remove(gl); }); this.parts.forEach(p => { p.ath.g.rotation.set(0, 0, 0); p.ath.g.position.y = 0; p.ath.setPose(POSES.stand); });
+    this.objs.forEach(o => { World.scene.remove(o); evFree(o); });
     World.boxRing.danger(false);
   }
 }

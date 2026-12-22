@@ -28,8 +28,11 @@ window.Audio2 = (() => {
     crowdG2 = ctx.createGain(); crowdG2.gain.value = 0.0;
     src2.connect(f2); f2.connect(crowdG2); crowdG2.connect(master); src2.start();
   }
+  let lastEx = -1, lastWave = -1;
   function crowdLevel(ex, wave) {
-    if (!ctx) return;
+    // called every frame: only schedule new ramps when the level really moved (each call queues automation events)
+    if (!ctx || (Math.abs(ex - lastEx) < 0.01 && Math.abs(wave - lastWave) < 0.02)) return;
+    lastEx = ex; lastWave = wave;
     const t = ctx.currentTime;
     // no constant murmur (it read as static hiss): the crowd is only heard when it gets excited
     const loud = Math.max(0, ex - 0.35) / 0.65;

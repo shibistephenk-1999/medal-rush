@@ -210,7 +210,7 @@ class Athlete {
   /* face direction +x etc */
   face(angle) { this.g.rotation.y = angle; }
   setKit(hex) { this.mats.kit.color.setHex(hex); if (this.model) this.model.U.uKit.value.setHex(hex).convertSRGBToLinear(); }
-  dispose(scene) { if (typeof AthModels !== 'undefined') AthModels.remove(this); scene.remove(this.g); World.free(this.g); }
+  dispose(scene) { if (typeof AthModels !== 'undefined') AthModels.remove(this); scene.remove(this.g); World.free(this.g); World.free(this.rigOff); }
 }
 
 /* small helpers to build equipment */

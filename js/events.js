@@ -52,7 +52,7 @@ class Brain {
     return (6.75 - (1 - this.s) * 1.5 + this.wander) * (this.k || 1);
   }
   /* returns number of taps due at time t */
-  taps(t, dt) { const out = []; const rt = this.rate(dt); while (t >= this.next) { out.push(this.next); this.next += (1 / rt) * (0.85 + this.rnd() * 0.3); } return out; }
+  taps(t, dt) { const out = this._out || (this._out = []); out.length = 0; const rt = this.rate(dt); while (t >= this.next) { out.push(this.next); this.next += (1 / rt) * (0.85 + this.rnd() * 0.3); } return out; }
 }
 
 /* ---------- HUD player card ---------- */
@@ -70,20 +70,46 @@ class Card {
     this.zones(RHY.G0, RHY.G1); this._n = -1; this._st = ''; this._sp = '';
   }
   zones(a, b, lowCls, hiCls) {
+    const key = a + ',' + b + ',' + (lowCls || '') + ',' + (hiCls || ''); if (key === this._z) return; this._z = key;
     this.lo.style.width = (a * 100) + '%'; this.gr.style.left = (a * 100) + '%'; this.gr.style.width = ((b - a) * 100) + '%'; this.hi.style.width = ((1 - b) * 100) + '%';
     this.lo.style.background = lowCls || ''; this.hi.style.background = hiCls || '';
   }
   needle(n) { const v = Math.round(n * 400) / 4; if (v !== this._n) { this._n = v; this.ndl.style.left = v + '%'; } }
   status(s) { if (s !== this._st) { this._st = s; this.st.innerHTML = s; } }
   speed(s) { if (s !== this._sp) { this._sp = s; this.sp.textContent = s; } }
-  bar(f) { if (f == null) { this.b2.classList.add('hidden'); return; } this.b2.classList.remove('hidden'); this.b2f.style.width = clamp(f, 0, 1) * 100 + '%'; }
-  meterShow(on) { this.m.style.display = on ? '' : 'none'; }
+  bar(f) { const v = f == null ? -1 : Math.round(clamp(f, 0, 1) * 400) / 4; if (v === this._b) return; if ((v < 0) !== (this._b < 0) || this._b === undefined) this.b2.classList.toggle('hidden', v < 0); this._b = v; if (v >= 0) this.b2f.style.width = v + '%'; }
+  meterShow(on) { on = !!on; if (on !== this._ms) { this._ms = on; this.m.style.display = on ? '' : 'none'; } }
   flash() { this.m.classList.remove('flash'); void this.m.offsetWidth; this.m.classList.add('flash'); }
   remove() { this.el.remove(); }
 }
 function esc(s) { return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
 const hex = c => '#' + c.toString(16).padStart(6, '0');
 const V3 = (x, y, z) => new THREE.Vector3(x, y, z);
+/* scratch vectors for per-frame camera targets (camTo / setCam / Cine / Replay copy them at once): no garbage every frame */
+const _c3 = Array.from({ length: 8 }, () => new THREE.Vector3()); let _c3i = 0;
+const C3 = (x, y, z) => _c3[_c3i = (_c3i + 1) & 7].set(x, y, z);
+/* free an event's objects but keep their materials, so the shader programs stay compiled for the next event
+   (disposing the last material of a kind throws its program away and the next event start recompiles it) */
+const KEEP = new WeakSet();
+function evFree(root) {
+  if (!root) return;
+  root.traverse(o => {
+    if (o.geometry && !KEEP.has(o.geometry)) o.geometry.dispose();
+    if (o.material) [].concat(o.material).forEach(m => { if (KEEP.has(m)) return; for (const k in m) { const v = m[k]; if (v && v.isCanvasTexture && !KEEP.has(v)) v.dispose(); } });
+  });
+}
+function evDrop(o) { if (o && o.parent) o.parent.remove(o); evFree(o); }
+/* things dropped during play (sand marks, distance flags, barbells): geometry and materials built once and reused */
+const keep = x => (KEEP.add(x), x), MARK = {};
+function sandMark() { const M = MARK; if (!M.sand) M.sand = [keep(new THREE.CircleGeometry(0.22, 16).rotateX(-Math.PI / 2)), keep(new THREE.MeshStandardMaterial({ color: 0x8a6c42, roughness: 1 }))]; return new THREE.Mesh(M.sand[0], M.sand[1]); }
+function distFlag(color) {
+  const M = MARK; if (!M.pole) { M.pole = [keep(new THREE.CylinderGeometry(0.02, 0.02, 1.2, 6)), keep(new THREE.MeshStandardMaterial({ color: 0xffffff }))]; M.flagG = keep(new THREE.PlaneGeometry(0.4, 0.28)); M.flagM = new Map(); }
+  let fm = M.flagM.get(color); if (!fm) M.flagM.set(color, fm = keep(new THREE.MeshStandardMaterial({ color, side: THREE.DoubleSide })));
+  const fl = new THREE.Group(), pole = new THREE.Mesh(M.pole[0], M.pole[1]), flag = new THREE.Mesh(M.flagG, fm);
+  pole.position.y = 0.6; flag.position.set(0.2, 1.05, 0); fl.add(pole, flag); return fl;
+}
+const WL_BARS = new Map();
+function barbell(kg) { let b = WL_BARS.get(kg); if (!b) WL_BARS.set(kg, b = makeBarbell(kg)); b.visible = true; return b; }
 
 /* ============================================================
    RACES: 100 m and 110 m hurdles
@@ -137,7 +163,7 @@ class RaceEv {
     World.drawScreen(this.name, parts.map(p => ['Lane ' + (p.lane + 1) + '  ' + p.name, p.cpu ? 'CPU' : '']), 'Get ready!');
     this.rec = new Rec(parts.map(p => p.ath)); this.recT = 0;
     if (this.oval) { this.startCam(true); World.camSnap(); this.introOval(); }
-    else { World.camTo(V3(this.startX + 16, 2.2, TR.laneZ(6) + 5), V3(this.startX - 1, 0.9, TR.laneZ(3.5)), 1.2, 40); World.camSnap(); this.introCine(); }
+    else { World.camTo(C3(this.startX + 16, 2.2, TR.laneZ(6) + 5), C3(this.startX - 1, 0.9, TR.laneZ(3.5)), 1.2, 40); World.camSnap(); this.introCine(); }
   }
   /* point on the running line of radius R, d metres after this race's start line */
   ptAt(d, R) { return this.oval ? ovalPos(2 * TR.L - (this.dist - d), R, {}) : { x: this.startX + d, z: R, a: Math.PI / 2 }; }
@@ -145,11 +171,11 @@ class RaceEv {
   /* camera on the infield looking at the staggered start */
   startCam(wide) {
     const c = this.ptAt(wide ? 14 : 8, TR.R1 - (wide ? 9 : 6)), cp = V3(c.x, wide ? 5 : 2.6, c.z);
-    const l = this.ptAt(-1, TR.laneZ(3.5)); World.camTo(cp, V3(l.x, 0.8, l.z), 1.5, wide ? 52 : 44);
+    const l = this.ptAt(-1, TR.laneZ(3.5)); World.camTo(cp, C3(l.x, 0.8, l.z), 1.5, wide ? 52 : 44);
   }
   introOval() {
     const ctx = this.ctx, E = EVENTS[this.kind], lanes = this.parts.slice().sort((a, b) => a.lane - b.lane);
-    const shots = [{ d: 3.4, fov: [55, 48], cam: u => { const a = 2.2 + u * 0.7; return { p: V3(Math.cos(a) * 105, 52 - u * 16, Math.sin(a) * 85), l: V3(0, 0, 0) }; },
+    const shots = [{ d: 3.4, fov: [55, 48], cam: u => { const a = 2.2 + u * 0.7; return { p: C3(Math.cos(a) * 105, 52 - u * 16, Math.sin(a) * 85), l: C3(0, 0, 0) }; },
       on: () => { TV.title(E.icon, this.name, eventSub(), 3300); Audio2.cheer(0.6); World.excite(0.5); } }];
     lanes.forEach(p => {
       const o = this.ptAt(-3, TR.laneZ(p.lane)), fx = Math.sin(o.a), fz = Math.cos(o.a), ax = o.x, az = o.z, d = ctx.isLocalHuman(p) ? 1.5 : 0.9;
@@ -164,7 +190,7 @@ class RaceEv {
   introCine() {
     const ctx = this.ctx, sx = this.startX, E = EVENTS[this.kind], lanes = this.parts.slice().sort((a, b) => a.lane - b.lane);
     const shots = [
-      { d: 3.4, fov: [55, 48], cam: u => { const a = 2.2 + u * 0.7; return { p: V3(Math.cos(a) * 105, 52 - u * 16, Math.sin(a) * 85), l: V3(0, 0, 12 - u * 4) }; },
+      { d: 3.4, fov: [55, 48], cam: u => { const a = 2.2 + u * 0.7; return { p: C3(Math.cos(a) * 105, 52 - u * 16, Math.sin(a) * 85), l: C3(0, 0, 12 - u * 4) }; },
         on: () => { TV.title(E.icon, this.name, eventSub(), 3300); Audio2.cheer(0.6); World.excite(0.5); } },
       { d: 2.6, fov: 34, p0: V3(TR.FIN + 6, 0.45, TR.ROUT + 0.6), p1: V3(sx + 26, 0.7, TR.ROUT + 0.4), l0: V3(sx, 1.0, TR.laneZ(3.5)), l1: V3(sx - 2, 1.0, TR.laneZ(3.5)) }
     ];
@@ -175,7 +201,7 @@ class RaceEv {
     });
     shots.push({ d: 3.6, fov: [44, 40], p0: V3(sx - 9, 3.4, TR.laneZ(3.5) - 1), p1: V3(sx - 7, 2.6, TR.laneZ(3.5)), l0: V3(sx + 8, 0.8, TR.laneZ(3.5)), l1: V3(sx + 5, 0.8, TR.laneZ(3.5)),
       on: () => { this.introP = null; TV.hideLower(); TV.table(E.icon, this.name, 'Start list', [{ h: 'LANE', cls: 'num' }], lanes.map(p => ({ name: p.name, flag: pFlag(p), code: pCode(p), cells: [p.lane + 1], me: ctx.isLocalHuman(p), tags: pTags(p) })), { ms: 3500 }); } });
-    Cine.intro(shots, () => { this.introP = null; TV.hideBanner(); if (ctx.isHost()) this.hostGo(); else if (this.phase === 'intro') World.camTo(V3(sx + 9, 1.4, TR.laneZ(6) + 3), V3(sx - 0.5, 0.5, TR.laneZ(3.5)), 1.5, 40); });
+    Cine.intro(shots, () => { this.introP = null; TV.hideBanner(); if (ctx.isHost()) this.hostGo(); else if (this.phase === 'intro') World.camTo(C3(sx + 9, 1.4, TR.laneZ(6) + 3), C3(sx - 0.5, 0.5, TR.laneZ(3.5)), 1.5, 40); });
   }
   hostGo() { if (this.dead || this.phase !== 'intro') return; this.ctx.send({ t: 'go', d: 1.1 + this.rnd() * 1.2 }); }
   replay(done) {
@@ -183,8 +209,8 @@ class RaceEv {
     const R = this.rec, tf = R.marks.fin, lane = this.firstP ? this.firstP.ath : null;
     return Replay.play(R, tf - 1.7, tf + 0.7, 0.3, (u) => {
       const fx = lane ? lane.g.position.x : TR.FIN;
-      if (u < 0.55) return { p: V3(fx + 6 - u * 3, 0.55, TR.R1 - 3.2), l: V3(fx, 1.0, TR.laneZ(3.5)), fov: 34 };
-      return { p: V3(TR.FIN - 1.4, 1.5, TR.R1 - 7), l: V3(Math.min(fx, TR.FIN + 5), 0.9, TR.laneZ(3.5)), fov: 28 };
+      if (u < 0.55) return { p: C3(fx + 6 - u * 3, 0.55, TR.R1 - 3.2), l: C3(fx, 1.0, TR.laneZ(3.5)), fov: 34 };
+      return { p: C3(TR.FIN - 1.4, 1.5, TR.R1 - 7), l: C3(Math.min(fx, TR.FIN + 5), 0.9, TR.laneZ(3.5)), fov: 28 };
     }, done);
   }
   msg(m) {
@@ -251,7 +277,7 @@ class RaceEv {
     this.parts.forEach(p => { p.r.strikes = 0; p.r.crossT = null; });
     this.parts.forEach(p => { if (!p.r.dq) p.r.st = 'marks'; if (p.brain) { p.brain.fs = this.rnd() < 0.03 * (1 - p.skill); p.brain.react = 0.12 + this.rnd() * 0.12 * (1.4 - p.skill); } });
     this.ctx.hud.big('', 'Tap your key in rhythm. Keep the needle in the green!', 2400); TV.pop('ON YOUR MARKS', 'small', 1700); Audio2.say('On your marks');
-    if (this.oval) this.startCam(false); else World.camTo(V3(this.startX + 9, 1.4, TR.laneZ(6) + 3), V3(this.startX - 0.5, 0.5, TR.laneZ(3.5)), 1.5, 40);
+    if (this.oval) this.startCam(false); else World.camTo(C3(this.startX + 9, 1.4, TR.laneZ(6) + 3), C3(this.startX - 0.5, 0.5, TR.laneZ(3.5)), 1.5, 40);
     World.excite(0.12); this.ctx.hud.clock('0.00');
   }
   input(p, kind, down, ts) {
@@ -276,7 +302,7 @@ class RaceEv {
     if (this.phase === 'fs') { this.parts.forEach(p => { p.ath.blendTo(p.r.dq ? POSES.sad : POSES.stand, dt, 4); p.ath.g.position.y = 0; }); return; }
     if (this.phase === 'marks' || this.phase === 'set') {
       this.seqT += dt;
-      if (this.phase === 'marks' && this.seqT >= 2.6) { this.phase = 'set'; TV.pop('SET', 'gold', 1100); Audio2.say('Set'); if (!this.oval) World.camTo(V3(this.startX + 7, 1.0, TR.laneZ(5) + 2), V3(this.startX - 0.6, 0.5, TR.laneZ(3.5)), 0.8, 38); }
+      if (this.phase === 'marks' && this.seqT >= 2.6) { this.phase = 'set'; TV.pop('SET', 'gold', 1100); Audio2.say('Set'); if (!this.oval) World.camTo(C3(this.startX + 7, 1.0, TR.laneZ(5) + 2), C3(this.startX - 0.6, 0.5, TR.laneZ(3.5)), 0.8, 38); }
       if (this.phase === 'set' && this.seqT >= this.gunAt) {
         this.phase = 'run'; this.raceT = this.seqT - this.gunAt; Audio2.gun(); TV.pop('GO!', 'green', 800); World.whiteFlash(0.25); World.excite(0.5);
         this.parts.forEach(p => { if (p.brain) p.brain.reset(p.brain.react); });
@@ -374,12 +400,12 @@ class RaceEv {
       // follow the focus runner from the infield side
       const fp = this.parts.find(q => ctx.isLocalHuman(q) && !q.r.dq) || lead, o = this.ptAt(fp ? fp.r.x : fx, TR.laneZ(fp ? fp.lane : 3.5));
       const fwx = Math.sin(o.a), fwz = Math.cos(o.a), inx = fwz, inz = -fwx;
-      World.camTo(V3(o.x + inx * 7 - fwx * 6, 2.8, o.z + inz * 7 - fwz * 6), V3(o.x + fwx * 6 - inx * 2, 1.0, o.z + fwz * 6 - inz * 2), 3.5, 50);
+      World.camTo(C3(o.x + inx * 7 - fwx * 6, 2.8, o.z + inz * 7 - fwz * 6), C3(o.x + fwx * 6 - inx * 2, 1.0, o.z + fwz * 6 - inz * 2), 3.5, 50);
     }
-    else if (this.oval) { const x = TR.FIN - (this.dist - Math.min(fx, this.dist + 6)); Crew.track(x - 1, dt); World.camTo(V3(x - 2.5, 2.3, TR.R1 - 7.5), V3(x + 4.5, 1.0, lz), 4, 44); }
-    else if ((Crew.track(cx - 1, dt), T < 1.3)) World.camTo(V3(this.startX - 6, 1.3, lz + 0.4), V3(cx + 6, 0.8, lz), 3, 40);
-    else if (!done && lead && this.dist <= 110 && T > 4.6 && T < 6.6 && lead.r.x - fx < 4) { const lx = this.startX + lead.r.x; World.camTo(V3(lx + 32, 3.0, lz), V3(lx - 1, 0.9, lz), 5, 16); }
-    else World.camTo(V3(cx - 2.5, 2.3, TR.R1 - 7.5), V3(cx + 4.5, 1.0, lz), 4, 44);
+    else if (this.oval) { const x = TR.FIN - (this.dist - Math.min(fx, this.dist + 6)); Crew.track(x - 1, dt); World.camTo(C3(x - 2.5, 2.3, TR.R1 - 7.5), C3(x + 4.5, 1.0, lz), 4, 44); }
+    else if ((Crew.track(cx - 1, dt), T < 1.3)) World.camTo(C3(this.startX - 6, 1.3, lz + 0.4), C3(cx + 6, 0.8, lz), 3, 40);
+    else if (!done && lead && this.dist <= 110 && T > 4.6 && T < 6.6 && lead.r.x - fx < 4) { const lx = this.startX + lead.r.x; World.camTo(C3(lx + 32, 3.0, lz), C3(lx - 1, 0.9, lz), 5, 16); }
+    else World.camTo(C3(cx - 2.5, 2.3, TR.R1 - 7.5), C3(cx + 4.5, 1.0, lz), 4, 44);
     // side ranking
     if ((this.t * 10 | 0) !== this._sideT) {
       this._sideT = this.t * 10 | 0;
@@ -405,7 +431,7 @@ class RaceEv {
   knock(p, i) { const k = p.lane * 10 + i; if (this.hState[k] === 0) { this.hState[k] = 0.01; this.hDirty = true; Audio2.hurdle(); } }
   applyHH(p) { for (let i = 0; i < 10; i++) if (p.r.hh & (1 << i)) this.knock(p, i); }
   drawHurdles() {
-    const d = new THREE.Object3D(); let any = false;
+    const d = this._hd || (this._hd = new THREE.Object3D()); let any = false;
     for (let l = 0; l < 8; l++) for (let i = 0; i < 10; i++) {
       const k = l * 10 + i; let a = this.hState[k];
       if (a > 0 && a < 1.45) { a = Math.min(1.45, a + 0.12 + a * 0.15); this.hState[k] = a; any = true; }
@@ -413,10 +439,11 @@ class RaceEv {
       // fall forward (+x) around the base
       d.position.set(x, 0, z); d.rotation.set(0, 0, -a); d.updateMatrix();
       this.hT.setMatrixAt(k, d.matrix);
-      [-0.57, 0.57].forEach((o, j) => {
+      for (let j = 0; j < 2; j++) {
+        const o = j ? 0.57 : -0.57;
         d.position.set(x, 0, z + o); d.rotation.set(0, 0, -a); d.updateMatrix(); this.hF[0].setMatrixAt(k * 2 + j, d.matrix);
         d.position.set(x, 0, z + o); d.rotation.set(0, 0, 0); d.updateMatrix(); this.hF[1].setMatrixAt(k * 2 + j, d.matrix);
-      });
+      }
     }
     this.hT.instanceMatrix.needsUpdate = true; this.hF[0].instanceMatrix.needsUpdate = true; this.hF[1].instanceMatrix.needsUpdate = true;
     this.hDirty = any;
@@ -444,7 +471,7 @@ class RaceEv {
     if (a[4] && r.react === null) r.react = 0;
   }
   photoInfo() { return this.photoOK ? 'PHOTO FINISH' : null; }
-  dispose() { this.dead = true; this.objs.forEach(o => { World.scene.remove(o); World.free(o); }); this.cards.forEach(c => c.remove()); }
+  dispose() { this.dead = true; this.objs.forEach(o => { World.scene.remove(o); evFree(o); }); this.cards.forEach(c => c.remove()); }
 }
 
 /* ============================================================
@@ -519,7 +546,7 @@ class TurnEv {
   playIntro(site) {
     const E = EVENTS[this.key], ctx = this.ctx;
     const shots = [
-      { d: 3.2, fov: [52, 46], cam: u => { const a = site.a0 + u * 0.6; return { p: V3(site.x * 0.4 + Math.cos(a) * 34, 30 - u * 10, site.z * 0.4 + Math.sin(a) * 24), l: V3(site.x, 0, site.z) }; },
+      { d: 3.2, fov: [52, 46], cam: u => { const a = site.a0 + u * 0.6; return { p: C3(site.x * 0.4 + Math.cos(a) * 34, 30 - u * 10, site.z * 0.4 + Math.sin(a) * 24), l: C3(site.x, 0, site.z) }; },
         on: () => { TV.title(E.icon, this.name, eventSub(), 3100); World.excite(0.45); Audio2.cheer(0.5); } },
       Object.assign({ d: 2.8 }, site.sweep),
       Object.assign({ d: 3.4 }, site.wide, { on: () => TV.table(E.icon, this.name, site.sub, [{ h: 'BIB', cls: 'num' }], this.parts.map(p => ({ name: p.name, flag: pFlag(p), code: pCode(p), cells: [p.num || ''], me: ctx.isLocalHuman(p), tags: pTags(p) })), { ms: 3400 }) })
@@ -546,7 +573,7 @@ class TurnEv {
     if (this.ctx.isHost()) { clearGameTimeout(this.toT); this.toT = gameTimeout(() => { if (this.active === p && !this.dead) this.ctx.send({ t: 'att', pid: p.id, n: m.n, kg: m.kg, val: null, ok: false, timeout: 1 }); }, this.turnLimit || 30000); }
   }
   refreshSide() { this.ctx.hud.side(this.parts.map(p => ({ color: p.color, name: p.name, val: this.sideVal(p), act: p === this.active }))); }
-  dispose() { this.dead = true; clearGameTimeout(this.toT); TV.counter(null); if (this.card) this.card.remove(); this.objs && this.objs.forEach(o => { World.scene.remove(o); World.free(o); }); }
+  dispose() { this.dead = true; clearGameTimeout(this.toT); TV.counter(null); if (this.card) this.card.remove(); this.objs && this.objs.forEach(o => { World.scene.remove(o); evFree(o); }); }
 }
 
 /* ---------- run-up event shared by long jump and javelin ---------- */
@@ -559,7 +586,7 @@ class RunupEv extends TurnEv {
     this.lineup();
     ctx.hud.title(this.name);
     World.drawScreen(this.name, parts.map(p => [p.name, '']), '3 attempts each - best counts');
-    World.camTo(V3(this.start - 2, 2.2, this.z + this.camSide * 7), V3(this.start + 5, 1, this.z), 2, 45); World.camSnap();
+    World.camTo(C3(this.start - 2, 2.2, this.z + this.camSide * 7), C3(this.start + 5, 1, this.z), 2, 45); World.camSnap();
     const lx = (this.start + this.line) / 2;
     this.playIntro({ x: lx, z: this.z, a0: -1.2, sub: '3 attempts · best counts',
       sweep: { fov: 30, p0: V3(this.line + 4, 0.5, this.z - 2.4), p1: V3(this.line + 1, 0.8, this.z - 1.6), l0: V3(this.line - 6, 0.4, this.z), l1: V3(this.line - 10, 0.6, this.z) },
@@ -583,12 +610,12 @@ class RunupEv extends TurnEv {
   beginAttempt(p, m) {
     this.lineup();
     const s = this.st = { p, ph: 'ready', x: this.start, v: 0, ang: 0, n: 0, fl: null, netX: this.start, netV: 0, netT: 0 };
-    this.rec = new Rec([p.ath], this.extras);
+    this.rec = Rec.reuse(this.rec, [p.ath], this.extras);
     rhyReset(s);
     p.ath.g.position.set(this.start, 0, this.z); p.ath.face(Math.PI / 2); p.ath.setPose(POSES.ready);
     if (p.brain) { p.brain.reset(1.2); p.brain.angT = this.optAng + (this.rnd() - 0.5) * 18 * (1.2 - p.skill); p.brain.margin = 0.05 + this.rnd() * 0.5 * (1.2 - p.skill); p.brain.holding = false; }
     this.onBegin && this.onBegin(p);
-    World.camTo(V3(this.start - 2, 2.2, this.z + this.camSide * 7), V3(this.start + 5, 1, this.z), 2, 45);
+    World.camTo(C3(this.start - 2, 2.2, this.z + this.camSide * 7), C3(this.start + 5, 1, this.z), 2, 45);
   }
   lineup() {
     this.parts.forEach((p, i) => {
@@ -645,13 +672,13 @@ class RunupEv extends TurnEv {
       if (s.ph === 'hold' && this.holdPose) { ath.run(dt, s.v, 0); ath.blendTo(this.holdPose, dt, 8); } else ath.run(dt, Math.max(s.v, 0.5), clamp(1 - (s.x - this.start) / 25, 0, 1) * 0.4);
       this.carry && this.carry(s, dt);
       const left = this.line - s.x;
-      if (left > 7 && s.ph === 'run') World.camTo(V3(s.x - 5.2, 1.9, this.z + this.camSide * 1.6), V3(s.x + 7, 1.1, this.z), 4.5, 50);
-      else World.camTo(V3(s.x - 3, 2.4, this.z + this.camSide * 8), V3(s.x + 5, 1, this.z), 3.5, 45);
+      if (left > 7 && s.ph === 'run') World.camTo(C3(s.x - 5.2, 1.9, this.z + this.camSide * 1.6), C3(s.x + 7, 1.1, this.z), 4.5, 50);
+      else World.camTo(C3(s.x - 3, 2.4, this.z + this.camSide * 8), C3(s.x + 5, 1, this.z), 3.5, 45);
     } else this.flight(s, dt);
     // HUD
     if (this.card) {
       const c = this.card;
-      if (s.ph === 'hold') { c.zones(0, 0); c.needle(clamp(s.ang / 90, 0, 1)); c.zones(this.optAng / 90 - 0.06, this.optAng / 90 + 0.06, '#334', '#334'); c.status(`Angle <b>${s.ang.toFixed(0)}°</b> - release near ${this.optAng}°`); }
+      if (s.ph === 'hold') { c.needle(clamp(s.ang / 90, 0, 1)); c.zones(this.optAng / 90 - 0.06, this.optAng / 90 + 0.06, '#334', '#334'); c.status(`Angle <b>${s.ang.toFixed(0)}°</b> - release near ${this.optAng}°`); }
       else if (s.ph === 'run' || s.ph === 'ready') { c.zones(RHY.G0, RHY.G1); c.needle(s.needle || 0); const left = this.line - s.x; c.status(s.ph === 'ready' ? 'Tap to start your run-up' : left > 0 ? `${left.toFixed(1)} m to the line - hold <b>${this.actName}</b> to set the angle` : '<b style="color:#ff7070">Over the line!</b>'); }
       c.speed((s.v * 3.6).toFixed(0) + ' km/h');
     }
@@ -691,22 +718,22 @@ class LongJumpEv extends RunupEv {
       ath.g.position.set(x, 4 * H * u * (1 - u), this.z);
       ath.blendTo(u < 0.65 ? POSES.ljAir : POSES.ljLand, dt, u < 0.65 ? 7 : 10);
       if (u < 0.6) { ath.pose.thL += Math.sin(f.t * 14) * 0.02; }
-      World.camTo(V3(x - 2.5, 2.2, this.z + this.camSide * 7.5), V3(x + 2, 0.8, this.z), 4, 45);
+      World.camTo(C3(x - 2.5, 2.2, this.z + this.camSide * 7.5), C3(x + 2, 0.8, this.z), 4, 45);
       if (u >= 1) {
         f.landed = true; f.lt = 0;
-        if (x > SITES.lj.pitA - 0.3) { World.puff.burst(x, 0, this.z); Audio2.sand(); const m = new THREE.Mesh(new THREE.CircleGeometry(0.22, 16).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0x8a6c42, roughness: 1 })); m.position.set(x - 0.05, 0.025, this.z); World.scene.add(m); this.objs.push(m); }
+        if (x > SITES.lj.pitA - 0.3) { World.puff.burst(x, 0, this.z); Audio2.sand(); const m = sandMark(); m.position.set(x - 0.05, 0.025, this.z); World.scene.add(m); this.objs.push(m); }
         this.finishAttempt(s, f.foul ? '🚩 FOUL' : f.meas.toFixed(2) + ' m', !f.foul);
       }
     } else {
       f.lt += dt; ath.g.position.y = 0;
       ath.blendTo(f.lt > 0.9 ? (f.foul ? POSES.sad : POSES.cheer) : POSES.ljLand, dt, 3);
-      World.camTo(V3(x - 1, 2.6, this.z + this.camSide * 6), V3(x - 0.5, 0.4, this.z), 2, 45);
+      World.camTo(C3(x - 1, 2.6, this.z + this.camSide * 6), C3(x - 0.5, 0.4, this.z), 2, 45);
     }
     if (this.card) this.card.status(f.landed ? (f.foul ? 'Foul - over the board' : `<b>${f.meas.toFixed(2)} m</b>  (angle ${f.ang.toFixed(0)}°)`) : 'Flying…');
   }
   replayAtt(s) {
     const R = this.rec, t0 = R.marks.rel, a = s.p.ath;
-    Replay.play(R, t0 - 0.9, R.marks.land + 0.25, 0.4, u => ({ p: V3(a.g.position.x - 2.5 + u * 2, 1.1, this.z - 7), l: V3(a.g.position.x + 0.8, a.g.position.y + 0.8, this.z), fov: 40 }), null);
+    Replay.play(R, t0 - 0.9, R.marks.land + 0.25, 0.4, u => ({ p: C3(a.g.position.x - 2.5 + u * 2, 1.1, this.z - 7), l: C3(a.g.position.x + 0.8, a.g.position.y + 0.8, this.z), fov: 40 }), null);
   }
   dispose() { super.dispose(); }
 }
@@ -750,23 +777,23 @@ class JavelinEv extends RunupEv {
     if (!f.landed) {
       const dx = f.d / T, dy = -h0 / T + 4 * H * (1 - 2 * u) / T;
       this.jav.position.set(x, Math.max(0.05, y), this.z); this.jav.rotation.set(0, 0, Math.atan2(dy, dx));
-      if (f.t > 0.3) World.camTo(V3(x - 9, y + 2.5, this.z - 9), V3(x + 2, y * 0.8, this.z), 3.5, 45);
+      if (f.t > 0.3) World.camTo(C3(x - 9, y + 2.5, this.z - 9), C3(x + 2, y * 0.8, this.z), 3.5, 45);
       if (u >= 1) {
         f.landed = true; f.lt = 0;
         if (f.flatFoul) { this.jav.rotation.z = 0; this.jav.position.y = 0.03; }
         else { this.jav.rotation.z = -0.5; this.jav.position.y = 0.45; }
         World.puff.burst(x + 1.2, 0, this.z, 0x6b5a3a); Audio2.thud();
-        if (!f.foul) { const fl = new THREE.Group(); const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 1.2, 6), new THREE.MeshStandardMaterial({ color: 0xffffff })); pole.position.y = 0.6; fl.add(pole); const flag = new THREE.Mesh(new THREE.PlaneGeometry(0.4, 0.28), new THREE.MeshStandardMaterial({ color: s.p.color, side: THREE.DoubleSide })); flag.position.set(0.2, 1.05, 0); fl.add(flag); fl.position.set(x + 1.2, 0, this.z + 0.6); World.scene.add(fl); this.objs.push(fl); }
+        if (!f.foul) { const fl = distFlag(s.p.color); fl.position.set(x + 1.2, 0, this.z + 0.6); World.scene.add(fl); this.objs.push(fl); }
         this.finishAttempt(s, f.foul ? (f.flatFoul ? '🚩 FLAT - NO THROW' : '🚩 FOUL') : f.meas.toFixed(2) + ' m', !f.foul);
       }
-    } else { f.lt += dt; World.camTo(V3(this.jav.position.x - 3, 3, this.z - 7), V3(this.jav.position.x, 0.5, this.z), 2, 45); }
+    } else { f.lt += dt; World.camTo(C3(this.jav.position.x - 3, 3, this.z - 7), C3(this.jav.position.x, 0.5, this.z), 2, 45); }
     if (this.card) this.card.status(f.landed ? (f.foul ? (f.flatFoul ? 'Too flat - the tip must land first' : 'Foul - over the line') : `<b>${f.meas.toFixed(2)} m</b> (angle ${f.ang.toFixed(0)}°)`) : 'In flight…');
   }
   replayAtt(s) {
     const R = this.rec, t0 = R.marks.rel, a = s.p.ath, J = this.jav;
     Replay.play(R, t0 - 1.0, t0 + 1.4, 0.4, u => u < 0.45
-      ? { p: V3(a.g.position.x + 2.2, 1.6, this.z - 3.2), l: V3(a.g.position.x, 1.5, this.z), fov: 38 }
-      : { p: V3(J.position.x - 3.5, J.position.y + 0.8, this.z - 3), l: V3(J.position.x + 1, J.position.y, this.z), fov: 40 }, null);
+      ? { p: C3(a.g.position.x + 2.2, 1.6, this.z - 3.2), l: C3(a.g.position.x, 1.5, this.z), fov: 38 }
+      : { p: C3(J.position.x - 3.5, J.position.y + 0.8, this.z - 3), l: C3(J.position.x + 1, J.position.y, this.z), fov: 40 }, null);
   }
 }
 
@@ -786,7 +813,7 @@ class LiftEv extends TurnEv {
     this.lineup();
     ctx.hud.title(this.name);
     World.drawScreen('WEIGHTLIFTING', parts.map(p => [p.name, '']), 'Clean & jerk - the bar gets heavier!');
-    World.camTo(V3(this.W.x + 2, 2.6, this.W.z - 7.5), V3(this.W.x, 1.4, this.W.z), 1.5, 42); World.camSnap();
+    World.camTo(C3(this.W.x + 2, 2.6, this.W.z - 7.5), C3(this.W.x, 1.4, this.W.z), 1.5, 42); World.camSnap();
     const W = this.W;
     this.playIntro({ x: W.x, z: W.z, a0: -2.0, sub: 'Clean & jerk · 2 misses and out',
       sweep: { fov: 32, p0: V3(W.x - 4, 0.9, W.z - 3), p1: V3(W.x + 3, 1.1, W.z - 3.4), l0: V3(W.x, 1.0, W.z), l1: V3(W.x, 1.2, W.z) },
@@ -819,16 +846,16 @@ class LiftEv extends TurnEv {
   beginAttempt(p, m) {
     this.lineup();
     if (this.bar) { World.scene.remove(this.bar); }
-    this.bar = makeBarbell(m.kg); this.barKg = m.kg; World.scene.add(this.bar);
+    this.bar = barbell(m.kg); this.barKg = m.kg; World.scene.add(this.bar);
     this.barFloor = V3(this.W.x, this.floorY + 0.225, this.W.z - 0.32);
     this.bar.position.copy(this.barFloor); this.bar.rotation.set(0, 0, 0);
     const d = clamp((m.kg - 100) / 120, 0, 1.3);
     this.st = { p, kg: m.kg, d, ph: 'ready', P: 0, P2: 0, m: 0, b: 0, bv: 0, holdT: 0, phT: 0, win: 0.62, ww: 0.24 - 0.11 * Math.min(d, 1.2), sweep: 1.15 - 0.4 * Math.min(d, 1.2), barV: 0, dropped: false, ok: null };
     p.ath.g.position.set(this.W.x, this.floorY, this.W.z + 1.4); p.ath.face(Math.PI); p.ath.setPose(POSES.stand);
-    this.rec = new Rec([p.ath], [this.bar]);
+    this.rec = Rec.reuse(this.rec, [p.ath], [this.bar]);
     World.judgeLights.forEach(l => l.material.color.setHex(0x222222));
     if (p.brain) { p.brain.reset(1.6); }
-    World.camTo(V3(this.W.x + 1.6, 1.9, this.W.z - 5.2), V3(this.W.x, 1.3, this.W.z), 1.5, 42);
+    World.camTo(C3(this.W.x + 1.6, 1.9, this.W.z - 5.2), C3(this.W.x, 1.3, this.W.z), 1.5, 42);
     World.drawScreen('WEIGHTLIFTING', this.parts.map(q => [q.name, q.best ? q.best + ' kg' : '-', q === p ? '#ffd34d' : '#fff']), p.name + ' - ' + m.kg + ' kg');
   }
   setPh(s, ph) { s.ph = ph; s.phT = 0; s.m = 0; }
@@ -924,7 +951,7 @@ class LiftEv extends TurnEv {
     }
     // camera: slow drift
     const ang = Math.sin(this.t * 0.15) * 0.35;
-    World.camTo(V3(this.W.x + Math.sin(ang) * 5.2, 1.9, this.W.z - Math.cos(ang) * 5.2), V3(this.W.x, 1.25, this.W.z), 1.5, 42);
+    World.camTo(C3(this.W.x + Math.sin(ang) * 5.2, 1.9, this.W.z - Math.cos(ang) * 5.2), C3(this.W.x, 1.25, this.W.z), 1.5, 42);
     // HUD
     const c = this.card;
     if (c) {
@@ -940,7 +967,7 @@ class LiftEv extends TurnEv {
   dropBar(s) { if (s.dropped) return; s.dropped = true; s.barV = 0.5; }
   replayLift(s) {
     const R = this.rec, W = this.W; if (R.marks.jerk == null) return;
-    Replay.play(R, R.marks.jerk - 0.2, R.marks.jerk + 2.4, 0.5, u => { const a = -0.9 + u * 1.5; return { p: V3(W.x + Math.sin(a) * 3.4, 0.7 + u * 0.6, W.z - Math.cos(a) * 3.4), l: V3(W.x, 1.7, W.z), fov: 40 }; }, null);
+    Replay.play(R, R.marks.jerk - 0.2, R.marks.jerk + 2.4, 0.5, u => { const a = -0.9 + u * 1.5; return { p: C3(W.x + Math.sin(a) * 3.4, 0.7 + u * 0.6, W.z - Math.cos(a) * 3.4), l: C3(W.x, 1.7, W.z), fov: 40 }; }, null);
   }
   packState() { const s = this.st; if (!s || !this.ctx.isOwner(s.p)) return {}; return { [s.p.id]: [WL_CODES.indexOf(s.ph), +s.P.toFixed(3), +s.P2.toFixed(3), +s.m.toFixed(3), +s.b.toFixed(3), +s.holdT.toFixed(2), s.why || ''] }; }
   applyState(id, a) {
