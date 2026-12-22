@@ -602,8 +602,8 @@ class RunupEv extends TurnEv {
     const r = this.rnd, sk = p.skill || 0.6;
     const v = this.vmax * clamp(0.87 + 0.11 * sk + (r() - 0.5) * 0.06, 0.6, 1);
     const ang = this.optAng + (r() - 0.5) * 18 * (1.2 - sk);
-    const foul = r() < 0.12 * (1.25 - sk) || (this.key === 'javelin' && ang < 9);
     const d = this.distance(v, ang) - (0.05 + r() * 0.45 * (1.2 - sk));
+    const foul = r() < 0.12 * (1.25 - sk) || (this.key === 'javelin' && ang < 9) || d <= 0.5;
     return foul ? { val: null, ok: false } : { val: +d.toFixed(2), ok: true };
   }
   skipText(m) { return m.ok ? m.val.toFixed(2) + ' m' : 'FOUL'; }
@@ -631,13 +631,15 @@ class RunupEv extends TurnEv {
   }
   release(s) {
     if (s.ph !== 'hold') return; s.ph = 'rel';
-    const foul = s.x > this.line;
+    let foul = s.x > this.line, short = false;
     const d = this.distance(s.v, s.ang);
-    const meas = foul ? null : +(d - (this.line - s.x)).toFixed(2);
-    this.ctx.send({ t: 'rel', pid: s.p.id, x: +s.x.toFixed(3), v: +s.v.toFixed(3), ang: +s.ang.toFixed(2), d: +d.toFixed(3), meas, foul });
+    let meas = foul ? null : +(d - (this.line - s.x)).toFixed(2);
+    // let go far behind the board/line: never reaches the sand / lands behind the line - no mark, never a negative distance
+    if (!foul && this.minLand != null && meas < this.minLand - this.line) { foul = true; short = true; meas = null; }
+    this.ctx.send({ t: 'rel', pid: s.p.id, x: +s.x.toFixed(3), v: +s.v.toFixed(3), ang: +s.ang.toFixed(2), d: +d.toFixed(3), meas, foul, short });
   }
   msg2(m) {
-    if (m.t === 'rel') { const s = this.st; if (!s || s.p.id !== m.pid) return; s.ph = 'air'; s.fl = { x0: m.x, v: m.v, ang: m.ang, d: m.d, meas: m.meas, foul: m.foul, t: 0 }; s.x = m.x; this.rec.mark('rel'); this.onRelease(s);
+    if (m.t === 'rel') { const s = this.st; if (!s || s.p.id !== m.pid) return; s.ph = 'air'; s.fl = { x0: m.x, v: m.v, ang: m.ang, d: m.d, meas: m.meas, foul: m.foul, short: !!m.short, t: 0 }; s.x = m.x; this.rec.mark('rel'); this.onRelease(s);
       if (Math.abs(m.ang - this.optAng) <= 3 && !m.foul && this.ctx.isLocalHuman(s.p)) TV.pop('PERFECT ANGLE!', 'green small', 1200); }
   }
   update(dt) {
@@ -692,7 +694,7 @@ class RunupEv extends TurnEv {
   finishAttempt(s, txt, good) {
     const p = s.p; p.lastOk = good; this.rec.mark('land');
     const lead = good && !this.parts.some(q => q.best != null && q.best >= s.fl.meas);
-    TV.pop(good ? txt : 'FOUL', good ? 'gold' : 'red', 1700);
+    TV.pop(good ? txt : s.fl.short ? (this.key === 'javelin' ? 'NO THROW' : 'NO JUMP') : 'FOUL', good ? 'gold' : 'red', 1700);
     if (good && lead) setTimeout(() => { if (!this.dead && this.st === s) TV.pop('NEW LEADER', 'green small', 1200); }, 700);
     if (good && (lead || this.ctx.isLocalHuman(p))) setTimeout(() => { if (!this.dead && this.st === s && G.timeScale === 1) this.replayAtt(s); }, 1100);
     if (good) { World.excite(0.75); Audio2.cheer(); } else { Audio2.ooh(); World.excite(0.35); }
@@ -704,7 +706,7 @@ class LongJumpEv extends RunupEv {
   constructor(parts, seed, ctx) {
     const L = SITES.lj;
     super(parts, seed, ctx, { key: 'longjump', name: 'LONG JUMP', start: L.start, line: L.board, z: L.z, vmax: 11.0, optAng: 22, angRate: 55, angMax: 70, k: 0.72, base: 0, overrun: 0.35, camSide: -1, actName: 'JUMP (hold, release)', waitX: L.start - 6, waitZ: L.z + 3.5, waitFace: Math.PI / 2 });
-    this.marks = [];
+    this.marks = []; this.minLand = L.pitA;
   }
   onRelease(s) { Audio2.whoosh(); Audio2.effort && Audio2.effort(s.p.ath, 'jump'); }
   flight(s, dt) {
@@ -722,14 +724,14 @@ class LongJumpEv extends RunupEv {
       if (u >= 1) {
         f.landed = true; f.lt = 0;
         if (x > SITES.lj.pitA - 0.3) { World.puff.burst(x, 0, this.z); Audio2.sand(); const m = sandMark(); m.position.set(x - 0.05, 0.025, this.z); World.scene.add(m); this.objs.push(m); }
-        this.finishAttempt(s, f.foul ? '🚩 FOUL' : f.meas.toFixed(2) + ' m', !f.foul);
+        this.finishAttempt(s, f.foul ? (f.short ? '🚩 NO JUMP' : '🚩 FOUL') : f.meas.toFixed(2) + ' m', !f.foul);
       }
     } else {
       f.lt += dt; ath.g.position.y = 0;
       ath.blendTo(f.lt > 0.9 ? (f.foul ? POSES.sad : POSES.cheer) : POSES.ljLand, dt, 3);
       World.camTo(C3(x - 1, 2.6, this.z + this.camSide * 6), C3(x - 0.5, 0.4, this.z), 2, 45);
     }
-    if (this.card) this.card.status(f.landed ? (f.foul ? 'Foul - over the board' : `<b>${f.meas.toFixed(2)} m</b>  (angle ${f.ang.toFixed(0)}°)`) : 'Flying…');
+    if (this.card) this.card.status(f.landed ? (f.foul ? (f.short ? 'No jump - landed short of the sand' : 'Foul - over the board') : `<b>${f.meas.toFixed(2)} m</b>  (angle ${f.ang.toFixed(0)}°)`) : 'Flying…');
   }
   replayAtt(s) {
     const R = this.rec, t0 = R.marks.rel, a = s.p.ath;
@@ -742,7 +744,7 @@ class JavelinEv extends RunupEv {
   constructor(parts, seed, ctx) {
     const J = SITES.jav;
     super(parts, seed, ctx, { key: 'javelin', name: 'JAVELIN', start: J.start, line: J.line, z: J.z, vmax: 8.6, optAng: 36, angRate: 48, angMax: 75, k: 0.93, base: 0, overrun: 1.5, camSide: -1, actName: 'THROW (hold, release)', waitX: J.start - 5, waitZ: J.z + 4, waitFace: Math.PI / 2 });
-    this.jav = makeJavelin(); World.scene.add(this.jav); this.objs.push(this.jav); this.extras.push(this.jav);
+    this.minLand = J.line + 1; this.jav = makeJavelin(); World.scene.add(this.jav); this.objs.push(this.jav); this.extras.push(this.jav);
     this.holdPose = POSES.javDraw;
     this.v1 = new THREE.Vector3();
   }
@@ -784,10 +786,10 @@ class JavelinEv extends RunupEv {
         else { this.jav.rotation.z = -0.5; this.jav.position.y = 0.45; }
         World.puff.burst(x + 1.2, 0, this.z, 0x6b5a3a); Audio2.thud();
         if (!f.foul) { const fl = distFlag(s.p.color); fl.position.set(x + 1.2, 0, this.z + 0.6); World.scene.add(fl); this.objs.push(fl); }
-        this.finishAttempt(s, f.foul ? (f.flatFoul ? '🚩 FLAT - NO THROW' : '🚩 FOUL') : f.meas.toFixed(2) + ' m', !f.foul);
+        this.finishAttempt(s, f.foul ? (f.flatFoul ? '🚩 FLAT - NO THROW' : f.short ? '🚩 NO THROW' : '🚩 FOUL') : f.meas.toFixed(2) + ' m', !f.foul);
       }
     } else { f.lt += dt; World.camTo(C3(this.jav.position.x - 3, 3, this.z - 7), C3(this.jav.position.x, 0.5, this.z), 2, 45); }
-    if (this.card) this.card.status(f.landed ? (f.foul ? (f.flatFoul ? 'Too flat - the tip must land first' : 'Foul - over the line') : `<b>${f.meas.toFixed(2)} m</b> (angle ${f.ang.toFixed(0)}°)`) : 'In flight…');
+    if (this.card) this.card.status(f.landed ? (f.foul ? (f.flatFoul ? 'Too flat - the tip must land first' : f.short ? 'No throw - landed behind the line' : 'Foul - over the line') : `<b>${f.meas.toFixed(2)} m</b> (angle ${f.ang.toFixed(0)}°)`) : 'In flight…');
   }
   replayAtt(s) {
     const R = this.rec, t0 = R.marks.rel, a = s.p.ath, J = this.jav;

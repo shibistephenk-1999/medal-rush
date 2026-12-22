@@ -167,7 +167,7 @@ class TripleJumpEv extends RunupEv {
       f.lt += dt; ath.g.position.y = 0;
       ath.blendTo(f.lt > 0.9 ? (f.foul ? POSES.sad : POSES.cheer) : POSES.ljLand, dt, 3);
       World.camTo(C3(f.xe - 1, 2.6, this.z - 6), C3(f.xe - 0.5, 0.4, this.z), 2, 45);
-      if (c) { c.meterShow(false); c.status(f.foul ? 'Foul - over the board' : `<b>${f.meas.toFixed(2)} m</b>`); }
+      if (c) { c.meterShow(false); c.status(f.foul ? (f.short ? 'No jump - landed short of the sand' : 'Foul - over the board') : `<b>${f.meas.toFixed(2)} m</b>`); }
       return;
     }
     f.st += dt;
@@ -191,9 +191,10 @@ class TripleJumpEv extends RunupEv {
       if (c) { c.meterShow(false); c.status('<b>JUMP!</b>'); }
       if (u >= 1) {
         f.landed = true; f.lt = 0; f.xe = x;
+        if (!f.foul && x < SITES.lj.pitA) { f.foul = true; f.short = true; f.meas = null; }   // never reached the sand
         if (!f.foul) f.meas = +(x - this.line).toFixed(2);
         if (x > SITES.lj.pitA - 0.3) { World.puff.burst(x, 0, this.z); Audio2.sand(); }
-        this.finishAttempt(s, f.foul ? '🚩 FOUL' : f.meas.toFixed(2) + ' m', !f.foul);
+        this.finishAttempt(s, f.foul ? (f.short ? '🚩 NO JUMP' : '🚩 FOUL') : f.meas.toFixed(2) + ' m', !f.foul);
       }
     }
   }
