@@ -18,8 +18,8 @@ const HAIRS = [0x1b120c, 0x3b2414, 0x6b4423, 0xc9a25b, 0x111111, 0x8a3b12];
    Two players may pick the same one: they keep the same look and differ only in outfit colour. */
 const CHARS = [
   { name: 'Marcus', role: 'Sprinter', bt: 0, build: 0, skin: 3, hair: 0, hs: 0 },
-  { name: 'Dante', role: 'Power', bt: 0, build: 1, skin: 4, hair: 1, hs: 1 },
-  { name: 'Leo', role: 'Tall & lean', bt: 0, build: 2, skin: 2, hair: 2, hs: 2 },
+  { name: 'Dante', role: 'Power', bt: 0, build: 1, skin: 4, hair: 1, hs: 2 },
+  { name: 'Leo', role: 'Tall & lean', bt: 0, build: 2, skin: 2, hair: 2, hs: 1 },
   { name: 'Mia', role: 'Sprinter', bt: 1, build: 0, skin: 1, hair: 3, hs: 0 },
   { name: 'Zara', role: 'Power', bt: 1, build: 1, skin: 3, hair: 4, hs: 1 },
   { name: 'Elena', role: 'Tall & lean', bt: 1, build: 2, skin: 0, hair: 5, hs: 2 },

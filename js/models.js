@@ -11,7 +11,11 @@
    are painted on in the shader, and springs add jiggle to hair and
    soft tissue plus a little head lag.
    ============================================================ */
+/* Athletes in kit are scanned Microsoft Rocketbox avatars (MIT; assets/models/rb): the men are the blue-vest runner
+   with three heads and the women the two-piece sprinter, recoloured to the team by a kit mask. Officials in suits
+   still use the MakeHuman bodies. */
 const AthModels = (() => {
+  const RBX = {};                     // 'm' | 'f' -> Rocketbox textures and skin averages
   const T = {};                       // 'm0'..'m2' | 'f0'..'f2' -> prepared body template
   const HR = {};                      // 'm' | 'f' -> hair styles: { names, meshes, J, avg }
   const live = new Set();             // athletes waiting for, or wearing, a body
@@ -20,17 +24,19 @@ const AthModels = (() => {
   const _v = V(), _v2 = V(), _q = Q(), _q2 = Q(), _m = new THREE.Matrix4(), _s = V();
 
   /* ---------- template preparation (once per body type) ---------- */
-  function prep(gltf, fem) {
+  function prep(gltf, fem, rb) {
     const scene = gltf.scene; scene.updateMatrixWorld(true);
     scene.traverse(o => { if (o.isMesh) World.share(o.geometry, o.material, o.material.map); });   // every athlete reuses these
     const meshes = {}; scene.traverse(o => { if (o.isSkinnedMesh) meshes[o.name] = o; });
-    const body = Object.values(meshes).find(m => m.material && m.material.name === 'Skin');
+    const body = rb ? meshes.Body : Object.values(meshes).find(m => m.material && m.material.name === 'Skin');
     const bones = {}; body.skeleton.bones.forEach(b => bones[b.name] = b);
     const wp = n => bones[n].getWorldPosition(V());
     const J = {}; ['pelvis', 'spine_01', 'spine_02', 'spine_03', 'neck_01', 'Head', 'thigh_l', 'calf_l', 'foot_l', 'ball_l', 'thigh_r', 'calf_r', 'foot_r', 'upperarm_l', 'lowerarm_l', 'hand_l', 'upperarm_r', 'lowerarm_r', 'hand_r', 'clavicle_l', 'clavicle_r'].forEach(n => J[n] = wp(n));
     // which way is the model facing? (eyes are at the front)
-    const eyes = Object.values(meshes).find(m => m.material.name === 'Eyes');
-    eyes.geometry.computeBoundingBox(); const front = eyes.geometry.boundingBox.getCenter(V()).z > J.Head.z ? 1 : -1;
+    let front;
+    if (rb) { const e = bones['Bip01 REye'] || bones['Bip01 LEye']; front = e && e.getWorldPosition(V()).z < J.Head.z ? -1 : 1; }
+    else { const eyes = Object.values(meshes).find(m => m.material.name === 'Eyes');
+      eyes.geometry.computeBoundingBox(); front = eyes.geometry.boundingBox.getCenter(V()).z > J.Head.z ? 1 : -1; }
     // model left = the game's +x side when facing +z
     const L = (J.upperarm_l.x * front > 0) ? 'l' : 'r', R = L === 'l' ? 'r' : 'l';
     body.geometry.computeBoundingBox(); const H = body.geometry.boundingBox.max.y;
@@ -47,15 +53,16 @@ const AthModels = (() => {
       y: new THREE.Vector4(ankY + 0.035, kneeY + (hipY - kneeY) * 0.5, J.spine_01.y + 0.02, J.neck_01.y - 0.02),   // shoe top, shorts hem, waistband, neck base
       x: new THREE.Vector4(0.055, shX * 0.62, armpitY, shX * 0.55 + Math.abs(J.hand_l.x) * 0.45)                 // strap inner, strap outer, armpit height, sleeve end (suits)
     };
-    Object.values(meshes).forEach(m => { if (m !== body && !/^Kit/.test(m.name)) jiggleWeights(m.geometry, J, front, m.name); });
+    Object.values(meshes).forEach(m => { if (m !== body && !/^Kit/.test(m.name)) jiggleWeights(m.geometry, J, front, rb && /^Head/.test(m.name) ? 'Eye' : m.name); });
     // bib spots on the chest (front) and back
     const pos = body.geometry.attributes.position, bibY = J.spine_01.y + (J.spine_03.y - J.spine_01.y) * 0.62;
     let fz = -1e9, bz = 1e9;
     for (let i = 0; i < pos.count; i++) { const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i) * front; if (Math.abs(x) < 0.035 && Math.abs(y - bibY) < 0.02) { fz = Math.max(fz, z); bz = Math.min(bz, z); } }
     // headband: around the forehead, sized to the head
-    let top = J.Head.y; for (let i = 0; i < pos.count; i++) if (Math.abs(pos.getX(i)) < 0.03 && Math.abs(pos.getZ(i) - J.Head.z) < 0.06) top = Math.max(top, pos.getY(i));
+    const hp = rb ? meshes.Head0.geometry.attributes.position : pos;
+    let top = J.Head.y; for (let i = 0; i < hp.count; i++) if (Math.abs(hp.getX(i)) < 0.03 && Math.abs(hp.getZ(i) - J.Head.z) < 0.06) top = Math.max(top, hp.getY(i));
     const bandY = J.Head.y + (top - J.Head.y) * 0.66; let bx = 0, zf = -1e9, zb = 1e9;
-    for (let i = 0; i < pos.count; i++) { const y = pos.getY(i); if (Math.abs(y - bandY) < 0.012 && Math.abs(pos.getZ(i) - J.Head.z) < 0.15) { bx = Math.max(bx, Math.abs(pos.getX(i))); zf = Math.max(zf, pos.getZ(i) * front); zb = Math.min(zb, pos.getZ(i) * front); } }
+    for (let i = 0; i < hp.count; i++) { const y = hp.getY(i); if (Math.abs(y - bandY) < 0.012 && Math.abs(hp.getZ(i) - J.Head.z) < 0.15) { bx = Math.max(bx, Math.abs(hp.getX(i))); zf = Math.max(zf, hp.getZ(i) * front); zb = Math.min(zb, hp.getZ(i) * front); } }
     const band = { y: bandY - J.Head.y, z: (zf + zb) / 2 - J.Head.z * front, rx: bx + 0.006, rz: (zf - zb) / 2 + 0.006 };
     // how much of the chest's movement the bib should share (it sits on the chest, between and below the soft tissue)
     const jg = body.geometry.attributes.aJig; let bibW = 0;
@@ -77,7 +84,7 @@ const AthModels = (() => {
     const hip = { x: hx + 0.004, y: hy, z: hn ? hz / hn : J.pelvis.z * front };
     const avg = {}; Object.entries(meshes).forEach(([k, m]) => { if (m !== body && m.material.map) avg[k] = avgColor(m.material.map, false); });
     const boneIx = {}; body.skeleton.bones.forEach((b, i) => boneIx[b.name] = i);
-    return { scene, meshes, body, J, L, R, front, H, kitLines, band, fem, hip, bibW: 0, bib: { y: bibY, f: fz, b: bz }, skinAvg: avgColor(body.material.map, true), avg, boneIx, hairFit: {} };
+    return { scene, meshes, body, J, L, R, front, H, kitLines, band, fem, hip, rb: !!rb, bibW: 0, bib: { y: bibY, f: fz, b: bz }, skinAvg: avgColor(body.material.map, true), avg, boneIx, hairFit: {} };
   }
   /* hair styles come in one file per sex, made on one reference body. Each style is fitted to a body once: moved and
      scaled from the reference head to this body's head, then bound to this body's skeleton in dress(). */
@@ -217,6 +224,36 @@ const AthModels = (() => {
     return m;
   }
 
+  /* Rocketbox athletes: the scanned colour map, recoloured by a kit mask (R top, G bottom, B skin) as champion-games
+     does it: the kit takes the team colour with the cloth's own folds and shading, the skin takes the athlete's tone.
+     Heads: everything takes the skin tone except the eyes and teeth (bottom-left of the head texture). */
+  function rbMat(X, part, U, sx) {
+    const head = part !== 'body';
+    const m = pbr({ map: head ? X.head[part] : X.body, normalMap: head ? X.headN[part] : X.bodyN, roughness: 0.58 }, true); m.skinning = true;
+    const male = sx === 'm';
+    const RU = Object.assign({}, U, { uSSS: { value: 0.7 }, uMask: { value: X.bodyK }, uBot: male ? U.uKit2 : U.uKit,
+      uTop: { value: male ? new THREE.Vector4(0.45, 7, 0.4, 1.15) : new THREE.Vector4(0.5, 2.2, 0.45, 1.15) },
+      uLow: { value: male ? new THREE.Vector4(0.0, 1.6, 0.0, 1.1) : new THREE.Vector4(0.5, 2.2, 0.45, 1.15) } });
+    if (head) RU.uTint = U.uTintH;
+    m.onBeforeCompile = sh => {
+      Object.assign(sh.uniforms, RU);
+      sh.vertexShader = 'attribute vec2 aJig;\nuniform vec3 uJig, uJig2;\n' + sh.vertexShader
+        .replace('#include <skinning_vertex>', '#include <skinning_vertex>\n transformed += uJig * aJig.x + uJig2 * aJig.y;');
+      sh.fragmentShader = 'uniform float uSSS; uniform sampler2D uMask; uniform vec3 uKit, uBot, uTint; uniform vec4 uTop, uLow;\n' + sh.fragmentShader
+        .replace('#include <map_fragment>', `#include <map_fragment>
+          vec3 base = diffuseColor.rgb; float light = dot(base, vec3(0.3, 0.5, 0.2));
+          ${head ? `float sk = ((vUv.x < 0.17 && vUv.y > 0.61) || (vUv.x < 0.36 && vUv.y > 0.8)) ? 0.0 : 1.0;
+          diffuseColor.rgb = base * mix(vec3(1.0), uTint, sk);` : `vec4 km = texture2D(uMask, vUv);
+          vec3 c = base * mix(vec3(1.0), uTint, km.b);
+          c = mix(c, uKit * clamp(uTop.x + light * uTop.y, uTop.z, uTop.w), km.r);
+          c = mix(c, uBot * clamp(uLow.x + light * uLow.y, uLow.z, uLow.w), km.g);
+          diffuseColor.rgb = c;`}`)
+        .replace('gl_FragColor = vec4( outgoingLight, diffuseColor.a );', SKIN_FX + '\n gl_FragColor = vec4( outgoingLight, diffuseColor.a );');
+    };
+    m.customProgramCacheKey = () => 'mr-rb-' + (head ? 'head' : 'body');
+    return m;
+  }
+
   /* sportswear: knit fabric in the team colour, an elastic hem in the accent colour with a line of stitching above it */
   function kitMat(main, accent, U, map) {
     // ready-made garments (bra, briefs) bring a texture: its pattern (lace, seams) shades the team colour and its
@@ -248,7 +285,7 @@ const AthModels = (() => {
   const ZERO = (() => { const p = mkPose(); POSE_KEYS.forEach(k => p[k] = 0); return p; })();
   function dress(ath) {
     const o = ath.o, sx = o.bt ? 'f' : 'm', build = o.build != null ? o.build : (o.number || 0) % 3;
-    const t = T[sx + build] || T[sx + '0'], hr = HR[sx]; if (!t || ath.model) return;
+    const t = (!o.suit && T['r' + sx]) || T[sx + build] || T[sx + '0'], hr = t && t.rb ? null : HR[sx]; if (!t || ath.model) return;
     const root = THREE.SkeletonUtils.clone(t.scene);
     const meshes = {}; root.traverse(m => { if (m.isSkinnedMesh) { meshes[m.name] = m; m.frustumCulled = false; m.castShadow = true; } });
     const body = meshes[t.body.name], bones = {}; body.skeleton.bones.forEach(b => bones[b.name] = b);
@@ -263,9 +300,22 @@ const AthModels = (() => {
       const m = bodyMat(map, Object.assign({}, UH, { uTint: { value: col(o.hair || 0x1b120c).multiply(new THREE.Color(1 / Math.max(0.05, a.r), 1 / Math.max(0.05, a.g), 1 / Math.max(0.05, a.b))) } }), false);
       if (nmap) { m.normalMap = nmap; m.normalScale.set(0.8, 0.8); }
       m.alphaTest = 0.5; m.side = THREE.DoubleSide; m.roughness = 0.45; return m; };
-    const bm = bodyMat(t.body.material.map, U);
-    const em = pbr({ map: srgb(t.meshes.Eyes.material.map), roughness: 0.08 }); em.skinning = true;
-    Object.entries(meshes).forEach(([k, m]) => {
+    if (t.rb) {
+      // Rocketbox: the men pick one of three heads by hair style; skin tone matched separately on body and head
+      const X = RBX[sx], hi = sx === 'm' ? (o.hairStyle || 0) % 3 : 0, target = col(o.skin || 0xc68c62).multiplyScalar(0.95);
+      const inv = c => new THREE.Color(1 / Math.max(0.02, c.r), 1 / Math.max(0.02, c.g), 1 / Math.max(0.02, c.b));
+      U.uTint.value = target.clone().multiply(inv(X.skin)); U.uTintH = { value: target.clone().multiply(inv(X.skinH[hi])) };
+      meshes.Body.material = rbMat(X, 'body', U, sx);
+      if (meshes.Head0) { meshes.Head0.visible = hi < 2; meshes.Head0.material = rbMat(X, hi < 2 ? hi : 0, U, sx); }
+      if (meshes.Head2) { meshes.Head2.visible = hi === 2; meshes.Head2.material = rbMat(X, 2, U, sx); }
+      if (meshes.Hair2) {
+        meshes.Hair2.visible = hi === 2;
+        const hm = pbr({ map: X.hair, roughness: 0.85, alphaTest: 0.4, side: THREE.DoubleSide }); hm.skinning = true; meshes.Hair2.material = hm;
+      }
+    }
+    const bm = t.rb ? null : bodyMat(t.body.material.map, U);
+    const em = t.rb ? null : pbr({ map: srgb(t.meshes.Eyes.material.map), roughness: 0.08 }); if (em) em.skinning = true;
+    if (!t.rb) Object.entries(meshes).forEach(([k, m]) => {
       if (m === body) m.material = bm;
       else if (k === 'Eyes') { m.material = em; m.castShadow = false; }
       else if (k === 'Eyebrows') { m.material = hairMat(t.meshes[k].material.map, t.avg[k]); m.castShadow = false; }
@@ -355,14 +405,15 @@ const AthModels = (() => {
     // palm points (game left, game right) for props held in the hand
     ath.model.palm = [L, R].map(sd => [bones['hand_' + sd], bones['middle_01_' + sd]]);
     ath.setPose(keep);
-    ath.model.fing = finger(bones, L, R); ath.model.gk = 0;
+    ath.model.fax = t.rb ? new THREE.Vector3(0, 0, 1) : new THREE.Vector3(1, 0, 0);   // finger joints bend round local X (MakeHuman) or Z (3ds Max biped)
+    ath.model.fing = finger(bones, L, R, ath.model.fax); ath.model.gk = 0;
     sync(ath, 0);
   }
   /* relaxed half-fist instead of the flat T-pose hand */
-  function finger(bones, L, R) {
+  function finger(bones, L, R, ax) {
     const out = [];
     [L, R].forEach(sd => ['index', 'middle', 'ring', 'pinky'].forEach((f, i) => [1, 2, 3].forEach(j => {
-      const b = bones[`${f}_0${j}_${sd}`]; if (!b) return; b.rotateX(-(0.45 + 0.12 * i) * (j === 1 ? 0.8 : 1));
+      const b = bones[`${f}_0${j}_${sd}`]; if (!b) return; b.rotateOnAxis(ax, -(0.45 + 0.12 * i) * (j === 1 ? 0.8 : 1));
       out.push({ b, rest: b.quaternion.clone(), curl: [1.05, 1.15, 0.75][j - 1] });   // extra curl for a closed grip
     })));
     return out;
@@ -374,7 +425,7 @@ const AthModels = (() => {
     const on = ath.grip && performance.now() - ath.grip < 400 ? 1 : 0;
     const gk = dt > 0 ? M.gk + (on - M.gk) * Math.min(1, dt * 12) : on;
     if (Math.abs(gk - M.gk) < 1e-3 && dt > 0) return; M.gk = gk;
-    M.fing.forEach(f => f.b.quaternion.copy(f.rest).multiply(_cq.setFromAxisAngle(_xa, -f.curl * gk)));
+    M.fing.forEach(f => f.b.quaternion.copy(f.rest).multiply(_cq.setFromAxisAngle(M.fax, -f.curl * gk)));
   }
   /* the game skeleton's joint rotations in body space, from its local rotations only (no matrix updates) */
   function rigCache() { const o = {}; ['P', 'S', 'Ch', 'Hd', 's1', 's2', 'nk', 'Ls', 'Le', 'Lw', 'Rs', 'Re', 'Rw', 'Lh', 'Lk', 'La', 'Rh', 'Rk', 'Ra'].forEach(k => o[k] = Q()); return o; }
@@ -504,6 +555,39 @@ const AthModels = (() => {
     S.lag.setFromAxisAngle(_v.set(1, 0, 0), THREE.MathUtils.clamp(S.la, -0.18, 0.18));
   }
 
+  /* Rocketbox textures: colour (sRGB), normal and kit mask; glTF UVs, so no vertical flip */
+  function loadRB() {
+    const TL = new THREE.TextureLoader(), dir = 'assets/models/rb/', v = '?v=1';
+    const tex = (f, color) => new Promise((res, rej) => TL.load(dir + f + v, t => { t.flipY = false; if (color) t.encoding = THREE.sRGBEncoding;
+      t.anisotropy = 4; World.share(t); res(t); }, null, rej));
+    const one = async (sx, heads) => {
+      const X = { head: [], headN: [] };
+      [X.body, X.bodyN, X.bodyK] = await Promise.all([tex(sx + '_body_c.jpg', true), tex(sx + '_body_n.jpg'), tex(sx + '_body_k.png')]);
+      for (let i = 0; i < heads; i++) [X.head[i], X.headN[i]] = await Promise.all([tex(sx + '_head' + i + '_c.jpg', true), tex(sx + '_head' + i + '_n.jpg')]);
+      if (sx === 'm') X.hair = await tex('m_hair2.png', true);
+      X.skin = skinAvg(X.body.image, X.bodyK.image); X.skinH = X.head.map(h => skinAvg(h.image, null));
+      RBX[sx] = X;
+    };
+    return Promise.all([one('m', 3), one('f', 1)]);
+  }
+  /* average skin colour (linear) of a texture: where the mask says skin, or for a head the middle of the face */
+  function skinAvg(img, mask) {
+    try {
+      const n = 64, c = document.createElement('canvas'); c.width = c.height = n; const g = c.getContext('2d');
+      g.drawImage(img, 0, 0, n, n); const d = g.getImageData(0, 0, n, n).data;
+      let k = null; if (mask) { g.clearRect(0, 0, n, n); g.drawImage(mask, 0, 0, n, n); k = g.getImageData(0, 0, n, n).data; }
+      let r = 0, gg = 0, b = 0, w = 0;
+      for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+        const i = (y * n + x) * 4; let wt;
+        if (k) wt = k[i + 2] > 200 && k[i] < 40 && k[i + 1] < 40 ? 1 : 0;
+        else wt = x > n * 0.3 && x < n * 0.7 && y > n * 0.12 && y < n * 0.5 ? 1 : 0;
+        if (!wt || d[i] - d[i + 2] < 20) continue;
+        const L = v => Math.pow(v / 255, 2.2); r += L(d[i]); gg += L(d[i + 1]); b += L(d[i + 2]); w++;
+      }
+      return w ? new THREE.Color(r / w, gg / w, b / w) : new THREE.Color(0.45, 0.28, 0.2);
+    } catch (e) { return new THREE.Color(0.45, 0.28, 0.2); }
+  }
+
   return {
     get ready() { return ready; }, get failed() { return failed; },
     load() {
@@ -513,11 +597,11 @@ const AthModels = (() => {
       const one = (key, url) => new Promise((res, rej) => L.load(url, g => {
         try {
           g.scene.traverse(o => { if (o.isSkinnedMesh) o.geometry.userData.boneNames = o.skeleton.bones.map(b => b.name); });
-          if (key.startsWith('hair_')) HR[key[5]] = prepHair(g); else T[key] = prep(g, key[0] === 'f');
+          if (key.startsWith('hair_')) HR[key[5]] = prepHair(g); else if (key[0] === 'r') T[key] = prep(g, key[1] === 'f', true); else T[key] = prep(g, key[0] === 'f');
           res();
         } catch (e) { rej(e); }
       }, null, rej));
-      return Promise.all(Object.entries(AthModels.files).map(([k, u]) => one(k, u)))
+      return Promise.all(Object.entries(AthModels.files).map(([k, u]) => one(k, u)).concat(loadRB()))
         .then(() => { ready = true; live.forEach(a => dress(a)); return true; })
         .catch(e => { failed = true; console.warn('athlete models off', e); return false; });
     },
@@ -526,6 +610,7 @@ const AthModels = (() => {
     /* call once per frame before rendering */
     syncAll(dt) { live.forEach(a => { if (a.model && a.g.visible && a.g.parent) sync(a, dt); }); },
     sync,
-    files: Object.fromEntries(['m0', 'm1', 'm2', 'f0', 'f1', 'f2', 'hair_m', 'hair_f'].map(k => [k, 'assets/models/' + (k.startsWith('hair') ? k : 'ath_' + k) + '.glb?v=8']))
+    files: Object.assign(Object.fromEntries(['m0', 'f0', 'hair_m', 'hair_f'].map(k => [k, 'assets/models/' + (k.startsWith('hair') ? k : 'ath_' + k) + '.glb?v=8'])),
+      { rm: 'assets/models/rb/rb_m.glb?v=2', rf: 'assets/models/rb/rb_f.glb?v=2' })
   };
 })();
