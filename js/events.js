@@ -891,7 +891,11 @@ class LiftEv extends TurnEv {
     // --- animation ---
     const P = POSES; let tgt = P.stand, k = 5;
     switch (s.ph) {
-      case 'ready': ath.g.position.z += ((this.W.z + 0.12) - ath.g.position.z) * Math.min(1, dt * 1.2); tgt = this.tt > 1.0 ? P.wlSetup : P.ready; k = 3; break;
+      case 'ready': {
+        // walk up to the bar, then settle so the hands land on it (bar over the middle of the feet)
+        if (this.tt > 1.0 && ath.model) { ath.palmPos(true, this.v1); ath.palmPos(false, this.v2); this.v1.add(this.v2).multiplyScalar(0.5); ath.g.position.z += (this.barFloor.z - this.v1.z) * Math.min(1, dt * 4); }
+        else ath.g.position.z += ((this.barFloor.z + 0.3) - ath.g.position.z) * Math.min(1, dt * 1.2);
+        tgt = this.tt > 1.0 ? P.wlSetup : P.ready; k = 3; break; }
       case 'pull': tgt = lerpPose(P.wlSetup, P.wlPull, clamp(s.P, 0, 1), this._tp || (this._tp = mkPose())); k = 9; break;
       case 'catch': tgt = s.m < 0.15 ? P.wlPull : P.wlRackSquat; k = 7; break;
       case 'stand': tgt = lerpPose(P.wlRackSquat, P.wlRack, clamp(s.P2, 0, 1), this._tp || (this._tp = mkPose())); k = 8; break;
@@ -907,7 +911,7 @@ class LiftEv extends TurnEv {
     if (!s.dropped) {
       if (s.ph === 'ready') { this.bar.position.copy(this.barFloor); }
       else {
-        ath.handPos(true, this.v1); ath.handPos(false, this.v2); this.v1.add(this.v2).multiplyScalar(0.5);
+        ath.palmPos(true, this.v1); ath.palmPos(false, this.v2); this.v1.add(this.v2).multiplyScalar(0.5);
         if (s.ph === 'pull' && s.P < 0.25) this.v1.lerp(this.barFloor, 1 - s.P / 0.25);
         this.v1.y = Math.max(this.barFloor.y, this.v1.y);
         this.bar.position.lerp(this.v1, Math.min(1, dt * 25));

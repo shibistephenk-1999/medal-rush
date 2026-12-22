@@ -345,15 +345,36 @@ const AthModels = (() => {
     ath.model = { root, meshes, body, U, UH, ord, Aq, Kinv, Mq, RQ, pelvisBone: bones.pelvis, headBone: bones.Head, k, base, fem: !!t.fem,
       limbs: [[limb('Le'), limb('Lw')], [limb('Re'), limb('Rw')]],
       spr: { seat: tissue(), chest: tissue(), hair: tissue(), lag: Q(), la: 0, lv: 0 }, bibBase: ath.bibs ? ath.bibs.map(b => b.position.clone()) : [], bibW: t.bibW };
+    // collarbones shrug up when an arm goes above the shoulder (otherwise the skin over the shoulder caves in)
+    ath.model.clav = ['l', 'r'].map(sd => {
+      const b = bones['clavicle_' + sd], i = idx.get(b); if (!b || i == null || !bones['upperarm_' + sd]) return null;
+      const dir = bones['upperarm_' + sd].position.clone().applyQuaternion(ord[i].cal);
+      return { i, s: Math.sign(dir.x) || 1, key: sd === L ? 'Ls' : 'Rs', q0: b.quaternion.clone(), a: 0 };
+    }).filter(Boolean);
+    ath.model.clavAt = new Map(ath.model.clav.map(c => [c.i, c]));
+    // palm points (game left, game right) for props held in the hand
+    ath.model.palm = [L, R].map(sd => [bones['hand_' + sd], bones['middle_01_' + sd]]);
     ath.setPose(keep);
-    finger(bones, L, R);
+    ath.model.fing = finger(bones, L, R); ath.model.gk = 0;
     sync(ath, 0);
   }
   /* relaxed half-fist instead of the flat T-pose hand */
   function finger(bones, L, R) {
+    const out = [];
     [L, R].forEach(sd => ['index', 'middle', 'ring', 'pinky'].forEach((f, i) => [1, 2, 3].forEach(j => {
       const b = bones[`${f}_0${j}_${sd}`]; if (!b) return; b.rotateX(-(0.45 + 0.12 * i) * (j === 1 ? 0.8 : 1));
+      out.push({ b, rest: b.quaternion.clone(), curl: [1.05, 1.15, 0.75][j - 1] });   // extra curl for a closed grip
     })));
+    return out;
+  }
+  const _xa = new THREE.Vector3(1, 0, 0), _cq = new THREE.Quaternion();
+  /* fingers close round whatever the hand holds (a bar, a javelin) and relax again after */
+  function grip(ath, M, dt) {
+    if (!M.fing) return;
+    const on = ath.grip && performance.now() - ath.grip < 400 ? 1 : 0;
+    const gk = dt > 0 ? M.gk + (on - M.gk) * Math.min(1, dt * 12) : on;
+    if (Math.abs(gk - M.gk) < 1e-3 && dt > 0) return; M.gk = gk;
+    M.fing.forEach(f => f.b.quaternion.copy(f.rest).multiply(_cq.setFromAxisAngle(_xa, -f.curl * gk)));
   }
   /* the game skeleton's joint rotations in body space, from its local rotations only (no matrix updates) */
   function rigCache() { const o = {}; ['P', 'S', 'Ch', 'Hd', 's1', 's2', 'nk', 'Ls', 'Le', 'Lw', 'Rs', 'Re', 'Rw', 'Lh', 'Lk', 'La', 'Rh', 'Rk', 'Ra'].forEach(k => o[k] = Q()); return o; }
@@ -367,20 +388,31 @@ const AthModels = (() => {
   }
 
   /* ---------- per-frame: copy the game skeleton onto the model, then springs ---------- */
-  const _t = Q(), _gq = Q(), _gp = V(), _gs = V();
+  const _t = Q(), _gq = Q(), _gp = V(), _gs = V(), _sq = Q(), _sv = V();
   function sync(ath, dt) {
     const M = ath.model; if (!M) return;
     rigQuats(ath, M.RQ);
     follow(ath, M, dt);
     const lagOn = M.spr.la !== 0;
+    if (M.clav) M.clav.forEach(c => {
+      _sv.set(0, -1, 0).applyQuaternion(_sq.copy(M.RQ.Ch).invert().multiply(M.RQ[c.key]));
+      const elev = Math.acos(Math.max(-1, Math.min(1, -_sv.y)));             // 0 arm hanging, PI straight up
+      const tgt = Math.pow(Math.max(0, Math.min(1, (elev - 1.1) / (Math.PI - 1.1))), 1.2) * 0.7;   // the shoulder blade takes about a third of an overhead raise
+      c.a = dt > 0 ? c.a + (tgt - c.a) * Math.min(1, dt * 14) : tgt;
+    });
     for (let i = 0; i < M.ord.length; i++) {
       const e = M.ord[i], pw = e.pi < 0 ? M.Aq : M.ord[e.pi].W;
       if (e.key) {
         _t.copy(M.RQ[e.key]).multiply(e.C);
         if (lagOn && e.b === M.headBone) _t.premultiply(M.spr.lag);
         e.b.quaternion.copy(pw).invert().multiply(_t); e.W.copy(_t);
+      } else if (M.clavAt && M.clavAt.has(i)) {
+        const c = M.clavAt.get(i);
+        _t.copy(pw).multiply(c.q0).premultiply(_sq.setFromAxisAngle(_sv.set(0, 0, 1).applyQuaternion(M.RQ.Ch), c.s * c.a));
+        e.b.quaternion.copy(pw).invert().multiply(_t); e.W.copy(_t);
       } else e.W.copy(pw).multiply(e.b.quaternion);
     }
+    grip(ath, M, dt);
     M.pelvisBone.position.copy(ath.pelvis.position).applyMatrix4(M.Kinv);   // pelvis follows the game pelvis exactly
     if (dt > 0) springs(ath, M, dt);
   }
@@ -494,6 +526,6 @@ const AthModels = (() => {
     /* call once per frame before rendering */
     syncAll(dt) { live.forEach(a => { if (a.model && a.g.visible && a.g.parent) sync(a, dt); }); },
     sync,
-    files: Object.fromEntries(['m0', 'm1', 'm2', 'f0', 'f1', 'f2', 'hair_m', 'hair_f'].map(k => [k, 'assets/models/' + (k.startsWith('hair') ? k : 'ath_' + k) + '.glb?v=5']))
+    files: Object.fromEntries(['m0', 'm1', 'm2', 'f0', 'f1', 'f2', 'hair_m', 'hair_f'].map(k => [k, 'assets/models/' + (k.startsWith('hair') ? k : 'ath_' + k) + '.glb?v=8']))
   };
 })();

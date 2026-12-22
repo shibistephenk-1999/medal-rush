@@ -1,4 +1,5 @@
 'use strict';
+const _palmV = new THREE.Vector3();
 /* ============================================================
    ATHLETE: articulated original athlete model + procedural poses
    Local frame: faces +z, left side is +x, y up.
@@ -15,13 +16,13 @@ const POSES = {
   marks: mkPose({ rootY: -0.5, lean: 1.15, head: -0.6, thL: 1.95, knL: 2.25, anL: -0.5, thR: 1.2, knR: 2.3, anR: -0.4, shL: 1.15, shR: 1.15, saL: 0.12, saR: 0.12, elL: 0, elR: 0 }),
   set: mkPose({ rootY: -0.3, lean: 1.3, head: -0.7, thL: 1.55, knL: 1.6, anL: -0.4, thR: 0.75, knR: 1.15, anR: -0.4, shL: 1.32, shR: 1.32, saL: 0.12, saR: 0.12, elL: 0, elR: 0 }),
   // weightlifting
-  wlSetup: mkPose({ rootY: -0.42, lean: 0.62, head: -0.25, thL: 1.45, thR: 1.45, knL: 1.75, knR: 1.75, anL: -0.2, anR: -0.2, abL: 0.22, abR: 0.22, shL: 0.62, shR: 0.62, saL: 0.22, saR: 0.22, elL: 0, elR: 0 }),
+  wlSetup: mkPose({ rootY: -0.44, lean: 0.95, head: -0.35, thL: 1.45, thR: 1.45, knL: 1.75, knR: 1.75, anL: -0.2, anR: -0.2, abL: 0.22, abR: 0.22, shL: 1.05, shR: 1.05, saL: 0.28, saR: 0.28, elL: 0, elR: 0 }),   // arms straight down to a bar on the floor, grip outside the knees
   wlPull: mkPose({ rootY: -0.02, lean: -0.12, head: 0.1, thL: 0.05, thR: 0.05, knL: 0.08, knR: 0.08, anL: 0.5, anR: 0.5, abL: 0.12, abR: 0.12, shL: -0.12, shR: -0.12, saL: 0.22, saR: 0.22, elL: 0.6, elR: 0.6 }),
   wlRackSquat: mkPose({ rootY: -0.5, lean: 0.12, head: 0.05, thL: 1.75, thR: 1.75, knL: 2.35, knR: 2.35, anL: -0.6, anR: -0.6, abL: 0.35, abR: 0.35, shL: 1.25, shR: 1.25, saL: 0.5, saR: 0.5, elL: 2.75, elR: 2.75 }),
   wlRack: mkPose({ rootY: 0, lean: 0.0, head: 0.05, thL: 0.04, thR: 0.04, abL: 0.1, abR: 0.1, shL: 1.25, shR: 1.25, saL: 0.5, saR: 0.5, elL: 2.75, elR: 2.75 }),
   wlDip: mkPose({ rootY: -0.12, lean: 0.02, thL: 0.35, thR: 0.35, knL: 0.55, knR: 0.55, anL: -0.25, anR: -0.25, abL: 0.1, abR: 0.1, shL: 1.25, shR: 1.25, saL: 0.5, saR: 0.5, elL: 2.75, elR: 2.75 }),
   wlSplit: mkPose({ rootY: -0.22, lean: -0.05, head: 0.1, thL: 0.9, knL: 1.1, anL: -0.3, thR: -0.65, knR: 0.55, anR: 0.4, shL: 3.0, shR: 3.0, saL: 0.42, saR: 0.42, elL: 0, elR: 0 }),
-  wlOver: mkPose({ rootY: 0, lean: -0.04, head: 0.05, thL: 0.03, thR: 0.03, abL: 0.1, abR: 0.1, shL: 3.0, shR: 3.0, saL: 0.42, saR: 0.42, elL: 0, elR: 0 }),
+  wlOver: mkPose({ rootY: 0, lean: -0.04, head: 0.05, thL: 0.03, thR: 0.03, abL: 0.1, abR: 0.1, shL: 2.75, shR: 2.75, saL: 0.55, saR: 0.55, elL: 0, elR: 0 }),
   // celebrations
   cheer: mkPose({ lean: -0.12, head: 0.3, shL: 2.7, shR: 2.7, saL: 0.6, saR: 0.6, elL: 0.3, elR: 0.3 }),
   sad: mkPose({ lean: 0.35, head: -0.5, shL: 0.1, shR: 0.1, elL: 0.2, elR: 0.2, knL: 0.1, knR: 0.1 }),
@@ -197,6 +198,14 @@ class Athlete {
     this.blendTo(this.tp, dt, k);
   }
   /* world position of a hand */
+  /* where a held bar or pole sits: in the palm of the visible model's hand (falls back to the wrist) */
+  palmPos(side, out) {
+    const M = this.model; if (!M || !M.palm) return this.handPos(side, out);
+    this.grip = performance.now();
+    const [h, m] = M.palm[side ? 0 : 1]; if (!h || !m) return this.handPos(side, out);
+    h.updateWorldMatrix(true, false); m.updateWorldMatrix(true, false);
+    out.setFromMatrixPosition(h.matrixWorld); return out.lerp(_palmV.setFromMatrixPosition(m.matrixWorld), 0.8);
+  }
   handPos(side, out) { this.grip = performance.now(); const w = side ? this.aL.wr : this.aR.wr; w.updateWorldMatrix(true, false); return out.setFromMatrixPosition(w.matrixWorld); }
   /* face direction +x etc */
   face(angle) { this.g.rotation.y = angle; }

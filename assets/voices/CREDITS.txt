@@ -1,0 +1,8 @@
+Effort voice clips (trimmed and level-matched for Medal Rush)
+
+m1_*.mp3  "Effort Sounds (Male)" by VoiceBosch, OpenGameArt.org
+          License: CC BY-SA 4.0  https://creativecommons.org/licenses/by-sa/4.0/
+f1_*.mp3  "Female Gruntwork 1" by PlumpDev, itch.io
+          License: CC BY 4.0 / CC BY-SA 4.0  https://creativecommons.org/licenses/by/4.0/
+
+Changes: cut into single clips, silence trimmed, loudness normalized, re-encoded as MP3.
